@@ -183,6 +183,7 @@ func (e *Engine) Check(ctx context.Context, t gate.Target) (snapshot.Snapshot, [
 	if err != nil {
 		return s, fs, nil, err
 	}
+	p.Smoke = e.Cfg.Smoke.RBDStorageClass != "" || e.Cfg.Smoke.CephFSStorageClass != ""
 	if p.OperatorChange {
 		if _, ok := release(*p.OperatorRelease); !ok {
 			return s, fs, nil, nil

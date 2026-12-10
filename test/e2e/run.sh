@@ -5,7 +5,9 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 rg="$here/../../bin/rookguard"
-target=(--rook-version v1.20.10 --ceph-image quay.io/ceph/ceph:v19.2.7 --rotate-daemon-keys)
+ROOK_TO=${ROOK_TO:-v1.20.10}
+ROOK_TO=v${ROOK_TO#v}
+target=(--rook-version "$ROOK_TO" --ceph-image quay.io/ceph/ceph:v19.2.7 --rotate-daemon-keys)
 log() { echo "$(date +%T) $*"; }
 writefails() { kubectl -n e2e-io logs writer | grep -c WRITE-FAIL || true; }
 
@@ -35,7 +37,7 @@ state=$(mktemp -p . rookguard-state.XXXXXX.json); rm -f "$state"
 apply=$!
 op() { kubectl -n rook-ceph get deploy rook-ceph-operator -o jsonpath="$1"; }
 until [ "$(jq -r .step "$state" 2>/dev/null)" = Watch ] || { [ "$(jq -r .step "$state" 2>/dev/null)" = StartOperator ] &&
-  [ "$(op '{.spec.replicas}')" = 1 ] && [ "$(op '{.spec.template.spec.containers[0].image}')" = docker.io/rook/ceph:v1.20.10 ]; }; do sleep 1; done
+  [ "$(op '{.spec.replicas}')" = 1 ] && [ "$(op '{.spec.template.spec.containers[0].image}')" = "docker.io/rook/ceph:$ROOK_TO" ]; }; do sleep 1; done
 sleep 3
 kill -TERM $apply; wait $apply || true
 stopped=$(jq -r .step "$state")

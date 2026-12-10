@@ -91,3 +91,19 @@ func TestDescribeNamesTheIrreversibleStep(t *testing.T) {
 		t.Fatal(p.Describe())
 	}
 }
+
+// A reviewer reads the plan to confirm a post-renderer is applied and whether
+// a smoke test runs; both must be stated, not assumed.
+func TestDescribeShowsPostRendererAndSmoke(t *testing.T) {
+	op := &helmx.Release{PostRenderer: []string{"./patch.sh"}}
+	cl := &helmx.Release{PostRenderer: []string{"./cluster-patch.sh"}}
+	p, _ := MakePlan(planSnapshot(), gate.Target{RookVersion: "v1.20.10", RotateDaemonKeys: true}, Releases{Operator: op, Cluster: cl}, "v1.20.0")
+	d := p.Describe()
+	if strings.Count(d, "through the post-renderer ./patch.sh") != 2 || !strings.Contains(d, "through the post-renderer ./cluster-patch.sh") || !strings.Contains(d, "no smoke test (none configured)") {
+		t.Fatal(d)
+	}
+	p.Smoke = true
+	if !strings.Contains(p.Describe(), "volume smoke test") {
+		t.Fatal(p.Describe())
+	}
+}

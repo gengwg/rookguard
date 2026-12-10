@@ -37,6 +37,10 @@ chart cannot be fetched, and the operator must come back on its baseline version
 
 ## Results (2026-12-09)
 
+The target Rook version is `ROOK_TO` (default v1.20.10). A fresh run with `ROOK_TO=v1.20.11`,
+the first release with rook/rook#18759: **PASS**, 25 min, 0 failed writes; the same steps as below,
+ending at Ceph 19.2.7, Rook v1.20.11, daemon keys at generation 3.
+
 Final fresh run, on the released code (`fresh.sh`): **PASS**, 24 min from VM
 start, 0 failed writes over the whole suite.
 

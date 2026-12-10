@@ -28,6 +28,8 @@ type Plan struct {
 	ClusterRelease      *helmx.Release    `json:"clusterRelease,omitempty"`
 	Steps               []string          `json:"steps"`
 	From                map[string]string `json:"from"`
+	// Smoke is true when the config names a storage class to smoke-test.
+	Smoke bool `json:"smoke,omitempty"`
 }
 
 // Step names, in order. A plan uses a subset.
@@ -164,23 +166,34 @@ func (p Plan) Describe() string {
 	for _, s := range p.Steps {
 		switch s {
 		case StepHoldOperator:
-			fmt.Fprintf(&b, "%d. Hold the operator at 0 and upgrade its chart %s/%s to %s (CRDs and RBAC first; nothing reconciles).\n", n, p.OperatorRelease.Namespace, p.OperatorRelease.Name, p.Target.RookVersion)
+			fmt.Fprintf(&b, "%d. Hold the operator at 0 and upgrade its chart %s/%s to %s (CRDs and RBAC first; nothing reconciles)%s.\n", n, p.OperatorRelease.Namespace, p.OperatorRelease.Name, p.Target.RookVersion, postRendered(p.OperatorRelease))
 		case StepApplyCluster:
 			if p.ClusterMode == "helm" {
-				fmt.Fprintf(&b, "%d. Upgrade the cluster chart %s/%s (chart %s) with: %s\n", n, p.ClusterRelease.Namespace, p.ClusterRelease.Name, or(p.ClusterChartVersion, "unchanged"), compact(p.ClusterValues))
+				fmt.Fprintf(&b, "%d. Upgrade the cluster chart %s/%s (chart %s)%s with: %s\n", n, p.ClusterRelease.Namespace, p.ClusterRelease.Name, or(p.ClusterChartVersion, "unchanged"), postRendered(p.ClusterRelease), compact(p.ClusterValues))
 			} else {
 				fmt.Fprintf(&b, "%d. Patch the CephCluster spec: %s\n", n, compact(p.ClusterSpec))
 			}
 		case StepStartOperator:
-			fmt.Fprintf(&b, "%d. Start the operator on %s; it upgrades and rotates in one restart pass. No rollback after this step.\n", n, p.Target.RookVersion)
+			fmt.Fprintf(&b, "%d. Start the operator on %s%s; it upgrades and rotates in one restart pass. No rollback after this step.\n", n, p.Target.RookVersion, postRendered(p.OperatorRelease))
 		case StepWatch:
 			fmt.Fprintf(&b, "%d. Watch the rolling restart; pause the operator if the breaker trips.\n", n)
 		case StepVerify:
-			fmt.Fprintf(&b, "%d. Verify: no HEALTH_ERR, all PGs active+clean, versions and key generations reached, volume smoke test.\n", n)
+			smoke := "volume smoke test"
+			if !p.Smoke {
+				smoke = "no smoke test (none configured)"
+			}
+			fmt.Fprintf(&b, "%d. Verify: no HEALTH_ERR, all PGs active+clean, versions and key generations reached, %s.\n", n, smoke)
 		}
 		n++
 	}
 	return b.String()
+}
+
+func postRendered(r *helmx.Release) string {
+	if r == nil || len(r.PostRenderer) == 0 {
+		return ""
+	}
+	return ", through the post-renderer " + strings.Join(r.PostRenderer, " ")
 }
 
 // GitOpsChange renders the change to make in git when a GitOps controller owns the cluster.
