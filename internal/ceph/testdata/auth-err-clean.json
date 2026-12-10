@@ -1,0 +1,24 @@
+{
+  "fsid": "00000000-0000-0000-0000-000000000000",
+  "health": {
+    "status": "HEALTH_ERR",
+    "checks": {
+      "AUTH_INSECURE_CLIENT_KEY_TYPE": {"severity": "HEALTH_WARN", "summary": {"message": "9 auth client entities with insecure key types", "count": 9}, "muted": false},
+      "AUTH_INSECURE_KEYS_ALLOWED": {"severity": "HEALTH_WARN", "summary": {"message": "Monitors are configured to allow auth using insecure key types", "count": 1}, "muted": false},
+      "AUTH_INSECURE_KEYS_CREATABLE": {"severity": "HEALTH_WARN", "summary": {"message": "Monitors are configured to allow creation of insecure key types", "count": 1}, "muted": false},
+      "AUTH_INSECURE_ROTATING_SERVICE_KEY_TYPE": {"severity": "HEALTH_WARN", "summary": {"message": "4 rotating auth service keys using insecure key types", "count": 4}, "muted": false},
+      "AUTH_INSECURE_SERVICE_KEY_TYPE": {"severity": "HEALTH_ERR", "summary": {"message": "2020 auth service entities with insecure key types", "count": 2020}, "muted": false},
+      "AUTH_INSECURE_SERVICE_TICKETS": {"severity": "HEALTH_ERR", "summary": {"message": "Monitors are configured to issue insecure service tickets", "count": 1}, "muted": false}
+    },
+    "mutes": []
+  },
+  "quorum_names": ["a", "b", "c", "d", "e"],
+  "monmap": {"epoch": 7, "num_mons": 5},
+  "osdmap": {"epoch": 84000, "num_osds": 2016, "num_up_osds": 2016, "num_in_osds": 2016, "num_remapped_pgs": 0},
+  "pgmap": {
+    "pgs_by_state": [{"state_name": "active+clean", "count": 83065}],
+    "num_pgs": 83065,
+    "read_bytes_sec": 85000,
+    "write_bytes_sec": 33554432
+  }
+}

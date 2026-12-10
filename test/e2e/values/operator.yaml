@@ -1,0 +1,10 @@
+# Rook operator chart values for the single-node e2e cluster.
+resources:
+  limits:
+    memory: 1Gi
+  requests:
+    cpu: 100m
+    memory: 128Mi
+csi:
+  cephcsi:
+    tag: v3.17.0

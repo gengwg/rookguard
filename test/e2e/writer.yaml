@@ -1,0 +1,45 @@
+# A pod that writes to an RBD and a CephFS volume every second and logs any
+# failed write, to show client I/O through the upgrade and the rotation.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e-io
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: rbd, namespace: e2e-io}
+spec: {accessModes: [ReadWriteOnce], storageClassName: ceph-rbd, resources: {requests: {storage: 1Gi}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: cephfs, namespace: e2e-io}
+spec: {accessModes: [ReadWriteMany], storageClassName: cephfs, resources: {requests: {storage: 1Gi}}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: writer, namespace: e2e-io}
+spec:
+  containers:
+    - name: w
+      image: busybox:1.37
+      command:
+        - sh
+        - -c
+        - |
+          i=0
+          while true; do
+            i=$((i+1))
+            for d in rbd cephfs; do
+              if ! { echo "$i $(date +%T)" >> /mnt/$d/log && sync; } 2>/dev/null; then
+                echo "$(date +%T) WRITE-FAIL $d"
+              fi
+            done
+            [ $((i % 60)) -eq 0 ] && echo "$(date +%T) ok $i"
+            sleep 1
+          done
+      volumeMounts:
+        - {name: rbd, mountPath: /mnt/rbd}
+        - {name: cephfs, mountPath: /mnt/cephfs}
+  volumes:
+    - {name: rbd, persistentVolumeClaim: {claimName: rbd}}
+    - {name: cephfs, persistentVolumeClaim: {claimName: cephfs}}

@@ -1,0 +1,221 @@
+16:46:28 fresh VM
+* [rookguard-e2e] minikube v1.38.1 on Ubuntu 26.04
+  - MINIKUBE_FLAGS=--qemu-firmware-path=/usr/share/OVMF/OVMF_CODE_4M.fd
+  - KUBECONFIG=./kubeconfig
+* Using the qemu2 driver based on user configuration
+! Starting v1.39.0, minikube will default to "containerd" container runtime. See #21973 for more info.
+* Automatically selected the builtin network
+! You are using the QEMU driver without a dedicated network, which doesn't support `minikube service` & `minikube tunnel` commands.
+* Starting "rookguard-e2e" primary control-plane node in "rookguard-e2e" cluster
+* Deleting "rookguard-e2e" in qemu2 ...
+! StartHost failed, but will try again: creating host: create: waiting: Maximum number of retries (60) exceeded
+* Configuring bridge CNI (Container Networking Interface) ...
+* Verifying Kubernetes components...
+  - Using image gcr.io/k8s-minikube/storage-provisioner:v5
+* Enabled addons: storage-provisioner, default-storageclass
+
+! /usr/bin/kubectl is version 1.36.7, which may have incompatibilities with Kubernetes 1.34.3.
+  - Want kubectl v1.34.3? Try 'minikube kubectl -- get pods -A'
+* Done! kubectl is now configured to use "rookguard-e2e" cluster and "default" namespace by default
+16:51:01 Rook v1.20.0, Ceph 19.2.3
+Release "rook-ceph" does not exist. Installing it now.
+NAME: rook-ceph
+LAST DEPLOYED: Wed Dec  9 16:51:02 2026
+NAMESPACE: rook-ceph
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+NOTES:
+The Rook Operator has been installed.
+
+Visit https://rook.io/docs/rook/latest for instructions on how to create and configure Rook clusters
+
+Important Notes:
+- You must customize the 'CephCluster' resource in the sample manifests for your cluster.
+- Each CephCluster must be deployed to its own namespace, the samples use `rook-ceph` for the namespace.
+- The sample manifests assume you also installed the rook-ceph operator in the `rook-ceph` namespace.
+- The helm chart includes all the RBAC required to create a CephCluster CRD in the same namespace.
+- Any disk devices you add to the cluster in the 'CephCluster' must be empty (no filesystem and no partitions).
+- The CSI operator will manage the CSI driver lifecycle for RBD, CephFS, and NFS drivers.
+deployment "rook-ceph-operator" successfully rolled out
+Release "rook-ceph-cluster" does not exist. Installing it now.
+NAME: rook-ceph-cluster
+LAST DEPLOYED: Wed Dec  9 16:51:47 2026
+NAMESPACE: rook-ceph
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+NOTES:
+The Ceph Cluster has been installed. Check its status by running:
+  kubectl --namespace rook-ceph get cephcluster
+
+Visit https://rook.io/docs/rook/latest/CRDs/Cluster/ceph-cluster-crd/ for more information about the Ceph CRD.
+
+Important Notes:
+- You can only deploy a single cluster per namespace
+- If you wish to delete this cluster and start fresh, you will also have to wipe the OSD disks using `sfdisk`
+waiting for the CephCluster to be Ready with 3 OSDs
+16:51:48 phase=Progressing osds=0
+16:52:03 phase=Progressing osds=0
+16:52:18 phase=Progressing osds=0
+16:52:33 phase=Progressing osds=0
+16:52:48 phase=Progressing osds=0
+16:53:03 phase=Progressing osds=0
+16:53:18 phase=Progressing osds=0
+16:53:35 phase=Ready osds=3
+deployment "rook-ceph-tools" successfully rolled out
+waiting for Ceph to report 3 OSDs up and the .mgr pool
+  cluster:
+    id:     f1be71dc-2aa6-4c3d-8425-36aafa512710
+    health: HEALTH_WARN
+            1 pool(s) do not have an application enabled
+ 
+  services:
+    mon: 1 daemons, quorum a (age 69s)
+    mgr: a(active, since 39s)
+    mds: 1/1 daemons up, 1 hot standby
+    osd: 3 osds: 3 up (since 5s), 3 in (since 30s)
+ 
+  data:
+    volumes: 1/1 healthy
+    pools:   7 pools, 28 pgs
+    objects: 0 objects, 0 B
+    usage:   1.2 GiB used, 119 GiB / 120 GiB avail
+    pgs:     32.143% pgs unknown
+             67.857% pgs not active
+             19 creating+peering
+             9  unknown
+ 
+set pool 6 crush_rule to e2e-osd
+driver.csi.ceph.io/rook-ceph.rbd.csi.ceph.com created
+driver.csi.ceph.io/rook-ceph.cephfs.csi.ceph.com created
+serviceaccount/rbd-ctrlplugin-sa created
+serviceaccount/rbd-nodeplugin-sa created
+serviceaccount/cephfs-ctrlplugin-sa created
+serviceaccount/cephfs-nodeplugin-sa created
+clusterrole.rbac.authorization.k8s.io/e2e-ceph-csi-ctrlplugin created
+clusterrole.rbac.authorization.k8s.io/e2e-ceph-csi-nodeplugin created
+clusterrolebinding.rbac.authorization.k8s.io/e2e-ceph-csi-ctrlplugin created
+clusterrolebinding.rbac.authorization.k8s.io/e2e-ceph-csi-nodeplugin created
+role.rbac.authorization.k8s.io/e2e-ceph-csi created
+rolebinding.rbac.authorization.k8s.io/e2e-ceph-csi created
+waiting for all PGs active+clean
+60 pgs: 8 unknown, 52 active+clean; 465 KiB data, 81 MiB used, 120 GiB / 120 GiB avail; 1.2 KiB/s rd, 2 op/s
+namespace/e2e-io created
+persistentvolumeclaim/rbd created
+persistentvolumeclaim/cephfs created
+pod/writer created
+pod/writer condition met
+16:55:19 controller (rookguard:e2e-1796863195)
+customresourcedefinition.apiextensions.k8s.io/storageupgradepolicies.rookguard.io created
+customresourcedefinition.apiextensions.k8s.io/storageupgrades.rookguard.io created
+validatingadmissionpolicy.admissionregistration.k8s.io/rookguard-storageupgrades created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/rookguard-storageupgrades created
+clusterrole.rbac.authorization.k8s.io/rookguard-requester created
+clusterrole.rbac.authorization.k8s.io/rookguard-policy-reader created
+clusterrole.rbac.authorization.k8s.io/rookguard-admin created
+namespace/rookguard-system created
+serviceaccount/rookguard-controller created
+clusterrolebinding.rbac.authorization.k8s.io/rookguard-controller created
+deployment.apps/rookguard-controller created
+deployment.apps/rookguard-controller image updated
+Waiting for deployment "rookguard-controller" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "rookguard-controller" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "rookguard-controller" rollout to finish: 1 old replicas are pending termination...
+deployment "rookguard-controller" successfully rolled out
+namespace/team-a created
+rolebinding.rbac.authorization.k8s.io/storage-requesters created
+clusterrolebinding.rbac.authorization.k8s.io/storage-tenants-policy-reader created
+storageupgradepolicy.rookguard.io/e2e created
+16:55:25 1. CLI: preflight
+Pass    RookUpgradePath          Rook 1.20.0 to 1.20.10
+Pass    CephVersion              Ceph 19.2.3 to 19.2.7
+Pass    RotationSupport          Rook 1.20.10 and Ceph 19.2.7 support AES256K rotation
+Pass    EncryptedOSDs            no encrypted OSDs at risk
+Pass    Ownership                cluster: Helm rook-ceph-cluster, operator: Helm rook-ceph
+Pass    CephHealth               no unexpected HEALTH_ERR checks
+Pass    CephWarnings             no blocking warnings
+Pass    OSDsUpIn                 all 3 OSDs up and in
+Pass    PGsClean                 all 169 PGs active+clean
+Pass    MonQuorum                all 1 monitors in quorum
+Pass    ClusterReady             CephCluster Ready
+Pass    OperatorReady            Rook operator ready
+Pass    StorageNodesSchedulable  no storage node cordoned
+Pass    DoNotReconcile           no daemon excluded from reconcile
+16:55:26 1. CLI: apply, with a pause and resume once the watch starts
+From: Rook docker.io/rook/ceph:v1.20.0, Ceph quay.io/ceph/ceph:v19.2.3, daemon key generation 0
+To:   Rook v1.20.10, Ceph quay.io/ceph/ceph:v19.2.7, daemon keys rotated to generation 2
+
+Steps:
+1. Hold the operator at 0 and upgrade its chart rook-ceph/rook-ceph to v1.20.10 (CRDs and RBAC first; nothing reconciles).
+2. Upgrade the cluster chart rook-ceph/rook-ceph-cluster (chart v1.20.10) with: cephClusterSpec.cephVersion.image=quay.io/ceph/ceph:v19.2.7 cephClusterSpec.security.cephx.daemon.keyGeneration=2 cephClusterSpec.security.cephx.daemon.keyRotationPolicy=KeyGeneration toolbox.image=quay.io/ceph/ceph:v19.2.7
+3. Start the operator on v1.20.10; it upgrades and rotates in one restart pass. No rollback after this step.
+4. Watch the rolling restart; pause the operator if the breaker trips.
+5. Verify: no HEALTH_ERR, all PGs active+clean, versions and key generations reached, volume smoke test.
+
+time=2026-12-09T16:55:26.758-08:00 level=INFO msg="upgrade started" plan="[HoldOperator ApplyCluster StartOperator Watch Verify]" keyGeneration=2
+[16:55:26] Running HoldOperator: started: HoldOperator, ApplyCluster, StartOperator, Watch, Verify
+[16:55:44] Running ApplyCluster: operator held at 0 on v1.20.10 (CRDs and RBAC updated)
+[16:56:00] Running StartOperator: CephCluster updated; operator still held
+[16:57:08] Running Watch: operator running on v1.20.10; rolling restart under way
+operator held at 0; Rook starts no further daemon restarts until `rookguard resume`
+[16:57:23] Paused Watch: paused on request; nothing is undone
+[16:57:39] Paused Watch: paused on request; nothing is undone
+[16:57:54] Paused Watch: paused on request; nothing is undone
+operator replicas restored
+[16:58:09] Running Watch: in progress: 0 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[16:58:24] Running Watch: in progress: 6 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[16:58:40] Running Watch: in progress: 6 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[16:58:55] Running Watch: in progress: 6 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[16:59:10] Running Watch: in progress: 6 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[16:59:26] Running Watch: in progress: 6 service keys on the old type, 1 OSDs down, 169 PGs not clean
+[16:59:41] Running Watch: in progress: 6 service keys on the old type, 1 OSDs down, 169 PGs not clean
+[16:59:56] Running Watch: in progress: 6 service keys on the old type, 0 OSDs down, 108 PGs not clean
+[17:00:12] Running Watch: in progress: 6 service keys on the old type, 1 OSDs down, 169 PGs not clean
+[17:00:27] Running Watch: in progress: 6 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[17:00:42] Running Watch: in progress: 5 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[17:01:00] Running Watch: in progress: 0 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[17:01:21] Running Watch: restarted the toolbox to pick up the rotated admin key
+[17:01:37] Running Watch: in progress: 4 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[17:01:52] Running Watch: in progress: 4 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[17:02:07] Running Watch: in progress: 4 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[17:02:23] Running Watch: in progress: 3 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[17:02:38] Running Watch: in progress: 3 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[17:02:53] Running Watch: in progress: 2 service keys on the old type, 0 OSDs down, 169 PGs not clean
+[17:03:09] Running Watch: in progress: 1 service keys on the old type, 1 OSDs down, 169 PGs not clean
+[17:03:24] Running Watch: in progress: 1 service keys on the old type, 0 OSDs down, 107 PGs not clean
+[17:03:39] Running Watch: in progress: 0 service keys on the old type, 1 OSDs down, 169 PGs not clean
+[17:03:55] Running Watch: in progress: 0 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[17:04:10] Running Watch: in progress: 0 service keys on the old type, 0 OSDs down, 0 PGs not clean
+[17:04:25] Running Verify: target reached; running the volume smoke test
+[17:04:50] Succeeded Verify: done: Ceph 19.2.7, Rook docker.io/rook/ceph:v1.20.10, daemon keys at generation 2
+17:04:50 1. CLI: write failures during the run: 0
+17:04:50 2. tenant guardrails
+17:05:10 2. tenant guardrails: all refused or rejected
+17:05:10 3. self-service with the breaker
+17:05:10 tenant creates rotate-1796864710
+storageupgrade.rookguard.io/rotate-1796864710 created
+17:05:31 watching: CephCluster updated; the operator is reconciling; target generation 3
+17:05:31 fault: stop osd-1 and osd-2
+deployment.apps/rook-ceph-osd-1 scaled
+deployment.apps/rook-ceph-osd-2 scaled
+17:06:36 breaker: breaker tripped for 44s: 2 OSDs down (max 1); 100.00% of PGs not active (max 2.00%); operator held at 0
+17:06:37 tenant tries to clear the breaker and to delete the run
+The storageupgrades "rotate-1796864710" is invalid: : ValidatingAdmissionPolicy 'rookguard-storageupgrades' with binding 'rookguard-storageupgrades' denied request: only rookguard admins may set rookguard.io/clear-breaker
+The storageupgrades "rotate-1796864710" is invalid: : ValidatingAdmissionPolicy 'rookguard-storageupgrades' with binding 'rookguard-storageupgrades' denied request: a running or paused upgrade cannot be deleted; pause it with the rookguard.io/pause annotation
+17:06:37 admin repairs the OSDs and clears the breaker
+deployment.apps/rook-ceph-osd-1 scaled
+deployment.apps/rook-ceph-osd-2 scaled
+storageupgrade.rookguard.io/rotate-1796864710 annotated
+17:06:58 resumed: resumed
+17:06:58 tenant pauses
+storageupgrade.rookguard.io/rotate-1796864710 annotated
+17:07:18 paused: paused on request; nothing is undone
+17:07:48 tenant resumes
+storageupgrade.rookguard.io/rotate-1796864710 annotated
+17:11:20 PASS: done: Ceph 19.2.7, Rook docker.io/rook/ceph:v1.20.10, daemon keys at generation 3
+17:11:20 PASS
+17:11:21 write failures over the whole suite: 0
+exit=0

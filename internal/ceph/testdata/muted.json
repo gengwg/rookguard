@@ -1,0 +1,12 @@
+{
+  "health": {
+    "status": "HEALTH_OK",
+    "checks": {
+      "AUTH_INSECURE_KEYS_ALLOWED": {"severity": "HEALTH_WARN", "summary": {"message": "Monitors are configured to allow auth using insecure key types", "count": 1}, "muted": true}
+    }
+  },
+  "quorum_names": ["a"],
+  "monmap": {"num_mons": 1},
+  "osdmap": {"num_osds": 3, "num_up_osds": 3, "num_in_osds": 3},
+  "pgmap": {"pgs_by_state": [{"state_name": "active+clean", "count": 49}], "num_pgs": 49}
+}

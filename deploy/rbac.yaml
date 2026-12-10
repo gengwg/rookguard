@@ -1,0 +1,38 @@
+# Roles for people. Bind rookguard-requester in the namespaces a policy's
+# requestNamespaces names, and rookguard-policy-reader cluster-wide so
+# requesters can see what is allowed. rookguard-admin is for the platform team.
+#
+# Writing a StorageUpgradePolicy is equivalent to cluster-admin: a policy
+# names Helm releases, chart repositories and a post-renderer command that the
+# cluster-admin controller runs. Give rookguard-admin only to people who
+# already hold cluster-admin. Clearing a breaker needs only patch on
+# storageupgrades and membership of the rookguard:admins group. Nobody but the
+# controller writes a request's status.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: rookguard-requester
+rules:
+  - apiGroups: [rookguard.io]
+    resources: [storageupgrades]
+    # patch and update let requesters set the pause annotation; the spec is
+    # immutable and the admission policy guards the rest.
+    verbs: [create, get, list, watch, patch, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: rookguard-policy-reader
+rules:
+  - apiGroups: [rookguard.io]
+    resources: [storageupgradepolicies]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: rookguard-admin
+rules:
+  - apiGroups: [rookguard.io]
+    resources: [storageupgrades, storageupgradepolicies]
+    verbs: ["*"]

@@ -1,0 +1,119 @@
+# Rook cluster chart values for the single-node e2e cluster: one mon, one mgr,
+# three OSDs on the VM's extra disks, a block pool, a CephFS and an object
+# store, so every daemon type rotates its keys.
+operatorNamespace: rook-ceph
+toolbox:
+  enabled: true
+  image: quay.io/ceph/ceph:v19.2.3
+monitoring:
+  enabled: false
+cephClusterSpec:
+  cephVersion:
+    image: quay.io/ceph/ceph:v19.2.3
+    allowUnsupported: false
+  dataDirHostPath: /var/lib/rook
+  mon:
+    count: 1
+    allowMultiplePerNode: true
+  mgr:
+    count: 1
+    allowMultiplePerNode: true
+    modules:
+      - name: rook
+        enabled: true
+  dashboard:
+    enabled: false
+    # The mgr declares this port even when disabled; minikube's apiserver holds 8443.
+    port: 7443
+  network:
+    provider: host
+  crashCollector:
+    disable: false
+  storage:
+    useAllNodes: true
+    useAllDevices: false
+    deviceFilter: "^vd[a-c]$"
+  cephConfig:
+    global:
+      osd_memory_target: "1073741824"
+      mon_allow_pool_size_one: "true"
+  resources:
+    mon:
+      requests: {cpu: "100m", memory: "256Mi"}
+    mgr:
+      requests: {cpu: "100m", memory: "256Mi"}
+    osd:
+      requests: {cpu: "100m", memory: "512Mi"}
+cephBlockPools:
+  - name: replicapool
+    spec:
+      failureDomain: osd
+      replicated:
+        size: 3
+    storageClass:
+      enabled: true
+      name: ceph-rbd
+      isDefault: false
+      reclaimPolicy: Delete
+      allowVolumeExpansion: true
+      volumeBindingMode: Immediate
+      parameters:
+        imageFormat: "2"
+        imageFeatures: layering
+        csi.storage.k8s.io/provisioner-secret-name: rook-csi-rbd-provisioner
+        csi.storage.k8s.io/provisioner-secret-namespace: rook-ceph
+        csi.storage.k8s.io/controller-expand-secret-name: rook-csi-rbd-provisioner
+        csi.storage.k8s.io/controller-expand-secret-namespace: rook-ceph
+        csi.storage.k8s.io/node-stage-secret-name: rook-csi-rbd-node
+        csi.storage.k8s.io/node-stage-secret-namespace: rook-ceph
+        csi.storage.k8s.io/fstype: ext4
+cephFileSystems:
+  - name: cephfs
+    spec:
+      metadataPool:
+        failureDomain: osd
+        replicated:
+          size: 3
+      dataPools:
+        - name: data0
+          failureDomain: osd
+          replicated:
+            size: 3
+      metadataServer:
+        activeCount: 1
+        activeStandby: true
+        resources:
+          requests: {cpu: "50m", memory: "128Mi"}
+    storageClass:
+      enabled: true
+      name: cephfs
+      pool: data0
+      reclaimPolicy: Delete
+      allowVolumeExpansion: true
+      volumeBindingMode: Immediate
+      parameters:
+        csi.storage.k8s.io/provisioner-secret-name: rook-csi-cephfs-provisioner
+        csi.storage.k8s.io/provisioner-secret-namespace: rook-ceph
+        csi.storage.k8s.io/controller-expand-secret-name: rook-csi-cephfs-provisioner
+        csi.storage.k8s.io/controller-expand-secret-namespace: rook-ceph
+        csi.storage.k8s.io/node-stage-secret-name: rook-csi-cephfs-node
+        csi.storage.k8s.io/node-stage-secret-namespace: rook-ceph
+cephObjectStores:
+  - name: objectstore
+    spec:
+      metadataPool:
+        failureDomain: osd
+        replicated:
+          size: 3
+      dataPool:
+        failureDomain: osd
+        replicated:
+          size: 3
+      preservePoolsOnDelete: false
+      gateway:
+        port: 80
+        instances: 1
+        resources:
+          requests: {cpu: "50m", memory: "128Mi"}
+    storageClass:
+      enabled: false

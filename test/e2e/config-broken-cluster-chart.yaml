@@ -1,0 +1,8 @@
+# Rollback test: the operator hold succeeds, then the cluster chart cannot be
+# fetched, so rookguard must roll the operator back and restart the old one.
+releases:
+  cluster:
+    repo: http://127.0.0.1:9/charts
+gates:
+  maxOSDsDown: 3
+maxDuration: 30m

@@ -1,0 +1,46 @@
+# Rules for StorageUpgrades that a CRD schema cannot express. Needs
+# Kubernetes 1.30+ (ValidatingAdmissionPolicy GA).
+# Members of the rookguard:admins group (and system:masters) are exempt
+# from the clear-breaker and delete rules.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: rookguard-storageupgrades
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rookguard.io]
+        apiVersions: [v1alpha1]
+        resources: [storageupgrades]
+        operations: [CREATE, UPDATE, DELETE]
+  variables:
+    - name: admin
+      expression: request.userInfo.groups.exists(g, g == 'rookguard:admins' || g == 'system:masters')
+    - name: clearKey
+      expression: "'rookguard.io/clear-breaker'"
+  validations:
+    - expression: >-
+        request.operation != 'CREATE' || object.spec.requestedBy == request.userInfo.username
+      messageExpression: "'spec.requestedBy must be your user name, ' + request.userInfo.username"
+    - expression: >-
+        request.operation == 'DELETE' || variables.admin ||
+        !has(object.metadata.annotations) || !(variables.clearKey in object.metadata.annotations) ||
+        (request.operation == 'UPDATE' && has(oldObject.metadata.annotations) &&
+         variables.clearKey in oldObject.metadata.annotations &&
+         oldObject.metadata.annotations[variables.clearKey] == object.metadata.annotations[variables.clearKey])
+      message: only rookguard admins may set rookguard.io/clear-breaker
+    - expression: >-
+        request.operation != 'DELETE' || variables.admin ||
+        !has(oldObject.status) || !has(oldObject.status.plan) ||
+        (has(oldObject.status.phase) && oldObject.status.phase in ['Succeeded', 'Failed', 'Rejected'] &&
+         !(has(oldObject.status.locked) && oldObject.status.locked))
+      message: a started upgrade cannot be deleted until it finishes and releases its lock; pause it with the rookguard.io/pause annotation
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: rookguard-storageupgrades
+spec:
+  policyName: rookguard-storageupgrades
+  validationActions: [Deny]

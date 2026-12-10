@@ -1,0 +1,76 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rookguard-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rookguard-controller
+  namespace: rookguard-system
+---
+# The controller upgrades the Rook Helm charts, which own CRDs, ClusterRoles
+# and Deployments across namespaces, so it needs cluster-admin. Requesters
+# get only the rookguard-requester role below; they never hold these rights.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: rookguard-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: rookguard-controller
+    namespace: rookguard-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rookguard-controller
+  namespace: rookguard-system
+  labels: {app.kubernetes.io/name: rookguard}
+spec:
+  replicas: 1
+  # The old pod finishes its step and releases the lease before a new one starts.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rookguard}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rookguard}
+    spec:
+      serviceAccountName: rookguard-controller
+      # Long enough for the step in flight (a chart upgrade, up to 10m) and a
+      # rollback to finish and be recorded before the pod goes.
+      terminationGracePeriodSeconds: 900
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: controller
+          image: rookguard:dev
+          imagePullPolicy: IfNotPresent
+          args: [controller, --interval=20s]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: HELM_CACHE_HOME, value: /tmp/helm/cache}
+            - {name: HELM_CONFIG_HOME, value: /tmp/helm/config}
+            - {name: HELM_DATA_HOME, value: /tmp/helm/data}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}

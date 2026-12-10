@@ -1,0 +1,106 @@
+# Rook v1.20.0's operator chart installs ceph-csi-operator but neither the
+# RBD and CephFS Driver objects nor their plugins' RBAC, so PVCs stay Pending.
+# Later 1.20 releases create them (ROOK_CREATE_CSI_OPERATOR_RESOURCES). The
+# e2e starting point needs working volumes, so it applies them here. Test
+# use only: the Secret rule is namespace-wide.
+apiVersion: csi.ceph.io/v1
+kind: Driver
+metadata: {name: rook-ceph.rbd.csi.ceph.com, namespace: rook-ceph}
+spec:
+  enableMetadata: true
+  controllerPlugin:
+    serviceAccountName: rbd-ctrlplugin-sa
+    replicas: 1
+  nodePlugin:
+    serviceAccountName: rbd-nodeplugin-sa
+    tolerations: [{operator: Exists}]
+---
+apiVersion: csi.ceph.io/v1
+kind: Driver
+metadata: {name: rook-ceph.cephfs.csi.ceph.com, namespace: rook-ceph}
+spec:
+  enableMetadata: true
+  controllerPlugin:
+    serviceAccountName: cephfs-ctrlplugin-sa
+    replicas: 1
+  nodePlugin:
+    serviceAccountName: cephfs-nodeplugin-sa
+    tolerations: [{operator: Exists}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: rbd-ctrlplugin-sa, namespace: rook-ceph}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: rbd-nodeplugin-sa, namespace: rook-ceph}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: cephfs-ctrlplugin-sa, namespace: rook-ceph}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: cephfs-nodeplugin-sa, namespace: rook-ceph}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: e2e-ceph-csi-ctrlplugin}
+rules:
+  - {apiGroups: [""], resources: [configmaps], verbs: [get]}
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch]}
+  - {apiGroups: [""], resources: [persistentvolumes], verbs: [get, list, watch, create, delete, patch, update]}
+  - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, watch, update]}
+  - {apiGroups: [""], resources: [persistentvolumeclaims/status], verbs: [patch]}
+  - {apiGroups: [""], resources: [events], verbs: [list, watch, create, update, patch]}
+  - {apiGroups: [events.k8s.io], resources: [events], verbs: [create, patch, update]}
+  - {apiGroups: [storage.k8s.io], resources: [storageclasses, csinodes, volumeattributesclasses], verbs: [get, list, watch]}
+  - {apiGroups: [storage.k8s.io], resources: [volumeattachments], verbs: [get, list, watch, update, patch, delete]}
+  - {apiGroups: [storage.k8s.io], resources: [volumeattachments/status], verbs: [patch]}
+  - {apiGroups: [snapshot.storage.k8s.io], resources: [volumesnapshotclasses, volumesnapshots], verbs: [get, list, watch]}
+  - {apiGroups: [snapshot.storage.k8s.io], resources: [volumesnapshotcontents], verbs: [create, get, list, watch, update, delete, patch]}
+  - {apiGroups: [snapshot.storage.k8s.io], resources: [volumesnapshotcontents/status], verbs: [update, patch]}
+  - {apiGroups: [csi.ceph.io], resources: [clientprofiles, clientprofilemappings], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: e2e-ceph-csi-nodeplugin}
+rules:
+  - {apiGroups: [""], resources: [nodes], verbs: [get]}
+  - {apiGroups: [""], resources: [persistentvolumes], verbs: [get, list]}
+  - {apiGroups: [""], resources: [configmaps], verbs: [get]}
+  - {apiGroups: [storage.k8s.io], resources: [volumeattachments], verbs: [get, list]}
+  - {apiGroups: [csi.ceph.io], resources: [clientprofiles], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: e2e-ceph-csi-ctrlplugin}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: e2e-ceph-csi-ctrlplugin}
+subjects:
+  - {kind: ServiceAccount, name: rbd-ctrlplugin-sa, namespace: rook-ceph}
+  - {kind: ServiceAccount, name: cephfs-ctrlplugin-sa, namespace: rook-ceph}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: e2e-ceph-csi-nodeplugin}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: e2e-ceph-csi-nodeplugin}
+subjects:
+  - {kind: ServiceAccount, name: rbd-nodeplugin-sa, namespace: rook-ceph}
+  - {kind: ServiceAccount, name: cephfs-nodeplugin-sa, namespace: rook-ceph}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: e2e-ceph-csi, namespace: rook-ceph}
+rules:
+  - {apiGroups: [""], resources: [secrets], verbs: [get]}
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, watch, list, delete, update, create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: e2e-ceph-csi, namespace: rook-ceph}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: e2e-ceph-csi}
+subjects:
+  - {kind: ServiceAccount, name: rbd-ctrlplugin-sa, namespace: rook-ceph}
+  - {kind: ServiceAccount, name: rbd-nodeplugin-sa, namespace: rook-ceph}
+  - {kind: ServiceAccount, name: cephfs-ctrlplugin-sa, namespace: rook-ceph}
+  - {kind: ServiceAccount, name: cephfs-nodeplugin-sa, namespace: rook-ceph}

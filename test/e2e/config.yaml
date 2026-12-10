@@ -1,0 +1,9 @@
+# rookguard --config for the e2e cluster.
+gates:
+  maxOSDsDown: 3
+  sustainedFor: 10m
+smoke:
+  namespace: e2e-io
+  rbdStorageClass: ceph-rbd
+  cephfsStorageClass: cephfs
+maxDuration: 2h

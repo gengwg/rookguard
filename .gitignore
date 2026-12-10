@@ -1,0 +1,3 @@
+bin/
+*.state.json
+rookguard-state*.json

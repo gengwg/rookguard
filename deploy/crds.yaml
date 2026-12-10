@@ -1,0 +1,153 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: storageupgradepolicies.rookguard.io
+spec:
+  group: rookguard.io
+  scope: Cluster
+  names:
+    kind: StorageUpgradePolicy
+    listKind: StorageUpgradePolicyList
+    plural: storageupgradepolicies
+    singular: storageupgradepolicy
+    shortNames: [sup]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - {name: Cluster, type: string, jsonPath: .spec.cephCluster.namespace}
+        - {name: Frozen, type: boolean, jsonPath: .spec.frozen}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: What a Ceph cluster may be upgraded to, and the gates every upgrade passes. Written by the platform team.
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [cephCluster, allowedTargets]
+              properties:
+                cephCluster:
+                  type: object
+                  required: [namespace]
+                  properties:
+                    namespace: {type: string}
+                    name: {type: string, description: "CephCluster name; empty means the only one in the namespace"}
+                operator:
+                  type: object
+                  properties:
+                    namespace: {type: string, description: "Rook operator namespace; defaults to the CephCluster's"}
+                    name: {type: string, description: "Rook operator Deployment; defaults to rook-ceph-operator"}
+                toolboxSelector: {type: string, description: "label selector of the toolbox pods; defaults to app=rook-ceph-tools"}
+                toolboxName: {type: string, description: "toolbox Deployment; defaults to rook-ceph-tools"}
+                allowedTargets:
+                  type: array
+                  description: A request must match one entry exactly.
+                  items:
+                    type: object
+                    properties:
+                      cephImage: {type: string}
+                      rookVersion: {type: string}
+                      rotateDaemonKeys: {type: boolean}
+                requestNamespaces:
+                  type: array
+                  description: Namespaces whose StorageUpgrades this policy accepts; empty accepts any.
+                  items: {type: string}
+                frozen: {type: boolean, description: "hold every request Pending"}
+                requireWindow: {type: boolean, description: "requests must set spec.window"}
+                config:
+                  type: object
+                  properties:
+                    gates:
+                      type: object
+                      properties:
+                        allowedErrChecks: {type: array, items: {type: string}}
+                        blockingWarnChecks: {type: array, items: {type: string}}
+                        allowEncryptedOSDs: {type: boolean}
+                        maxOSDsDown: {type: integer, minimum: 0}
+                        maxPGsNotActivePercent: {type: number, minimum: 0}
+                        sustainedFor: {type: string, description: "Go duration, e.g. 15m"}
+                        fsDegradedFor: {type: string, description: "Go duration; how long CephFS may stay degraded (default 10m)"}
+                    releases:
+                      type: object
+                      properties:
+                        operator: &release
+                          type: object
+                          properties:
+                            name: {type: string}
+                            namespace: {type: string}
+                            repo: {type: string}
+                            chart: {type: string}
+                            serverSideApply: {type: string, enum: ["true", "false", "auto"]}
+                            postRenderer: {type: array, items: {type: string}}
+                        cluster: *release
+                    smoke:
+                      type: object
+                      properties:
+                        namespace: {type: string}
+                        rbdStorageClass: {type: string}
+                        cephfsStorageClass: {type: string}
+                        image: {type: string}
+                    maxDuration: {type: string, description: "Go duration; default 12h"}
+                    maxPause: {type: string, description: "Go duration; a requester's pause past it becomes an admin hold (default 2h)"}
+                    allowGitOpsDrift: {type: boolean}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: storageupgrades.rookguard.io
+spec:
+  group: rookguard.io
+  scope: Namespaced
+  names:
+    kind: StorageUpgrade
+    listKind: StorageUpgradeList
+    plural: storageupgrades
+    singular: storageupgrade
+    shortNames: [su]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Step, type: string, jsonPath: .status.step}
+        - {name: Reason, type: string, jsonPath: .status.reason}
+        - {name: Keys-Left, type: integer, jsonPath: .status.progress.serviceKeysLeft}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+        - {name: Message, type: string, jsonPath: .status.message, priority: 1}
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: A request to upgrade Rook or Ceph, or rotate daemon keys, under a StorageUpgradePolicy.
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [policy, requestedBy]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: spec is immutable; create a new request instead
+                - rule: >-
+                    (has(self.cephImage) && self.cephImage != '') ||
+                    (has(self.rookVersion) && self.rookVersion != '') ||
+                    (has(self.rotateDaemonKeys) && self.rotateDaemonKeys)
+                  message: ask for at least one of cephImage, rookVersion or rotateDaemonKeys
+              properties:
+                policy: {type: string, description: "StorageUpgradePolicy name"}
+                cephImage: {type: string}
+                rookVersion: {type: string}
+                rotateDaemonKeys: {type: boolean}
+                requestedBy: {type: string, description: "your user name; checked at creation"}
+                window:
+                  type: object
+                  properties:
+                    notBefore: {type: string, format: date-time}
+                    notAfter: {type: string, format: date-time}
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true

@@ -1,0 +1,41 @@
+# A tenant namespace whose members may request storage upgrades under the
+# e2e policy. The e2e drives it as user "alice" in group "storage-tenants"
+# (kubectl --as=alice --as-group=storage-tenants).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: storage-requesters, namespace: team-a}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rookguard-requester}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: storage-tenants}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: storage-tenants-policy-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rookguard-policy-reader}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: storage-tenants}
+---
+apiVersion: rookguard.io/v1alpha1
+kind: StorageUpgradePolicy
+metadata:
+  name: e2e
+spec:
+  cephCluster: {namespace: rook-ceph, name: rook-ceph}
+  requestNamespaces: [team-a]
+  allowedTargets:
+    - rotateDaemonKeys: true
+  config:
+    gates:
+      maxOSDsDown: 1
+      sustainedFor: 40s
+    smoke:
+      rbdStorageClass: ceph-rbd
+      cephfsStorageClass: cephfs
+    maxDuration: 1h
