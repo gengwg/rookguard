@@ -9,8 +9,11 @@ ROOK_FROM=${ROOK_FROM:-v1.20.0}
 
 kubectl get nodes >/dev/null
 
+# The cephcsi pin in values/operator.yaml is for Rook 1.20; a 1.19 start keeps its chart's own.
+extra=()
+case $ROOK_FROM in v1.19.*) extra=(--set csi.cephcsi.tag=null) ;; esac
 helm upgrade --install rook-ceph rook-ceph --repo https://charts.rook.io/release --version "$ROOK_FROM" \
-  -n rook-ceph --create-namespace -f "$here/values/operator.yaml" --wait --timeout 10m
+  -n rook-ceph --create-namespace -f "$here/values/operator.yaml" "${extra[@]}" --wait --timeout 10m
 kubectl -n rook-ceph rollout status deploy/rook-ceph-operator --timeout=5m
 
 helm upgrade --install rook-ceph-cluster rook-ceph-cluster --repo https://charts.rook.io/release --version "$ROOK_FROM" \
