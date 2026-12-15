@@ -52,6 +52,10 @@ type Cluster struct {
 	RunLock string `json:"runLock,omitempty"`
 	// EncryptedSpec is true when the spec asks for encrypted OSDs.
 	EncryptedSpec bool `json:"encryptedSpec,omitempty"`
+	// SkipUpgradeChecks and ContinueUpgradeAfterChecksEvenIfNotHealthy let
+	// Rook upgrade daemons past its own health checks.
+	SkipUpgradeChecks                          bool `json:"skipUpgradeChecks,omitempty"`
+	ContinueUpgradeAfterChecksEvenIfNotHealthy bool `json:"continueUpgradeAfterChecksEvenIfNotHealthy,omitempty"`
 }
 
 // Operator is the Rook operator Deployment.

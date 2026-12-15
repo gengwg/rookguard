@@ -138,6 +138,18 @@ func Preflight(s snapshot.Snapshot, t Target, g Gates, o Options) []Finding {
 	} else {
 		add("EncryptedOSDs", "EncryptedOSDs", Pass, "no encrypted OSDs at risk")
 	}
+	var unsafe []string
+	if s.Cluster.SkipUpgradeChecks {
+		unsafe = append(unsafe, "skipUpgradeChecks")
+	}
+	if s.Cluster.ContinueUpgradeAfterChecksEvenIfNotHealthy {
+		unsafe = append(unsafe, "continueUpgradeAfterChecksEvenIfNotHealthy")
+	}
+	if len(unsafe) > 0 {
+		add("UpgradeChecks", "UnsafeUpgradeChecks", Reject, "the CephCluster sets %s, which lets Rook upgrade daemons past its own health checks; unset it first", strings.Join(unsafe, " and "))
+	} else {
+		add("UpgradeChecks", "UnsafeUpgradeChecks", Pass, "Rook's own upgrade checks are on")
+	}
 	out = append(out, ownerGates(s, t, o)...)
 
 	for _, l := range []struct{ what, holder string }{{"CephCluster", s.Cluster.RunLock}, {"operator", s.Operator.RunLock}} {

@@ -311,3 +311,22 @@ func TestCSIPluginServiceAccounts(t *testing.T) {
 		t.Error("rejected a target that stays on Rook 1.19")
 	}
 }
+
+// Settings that let Rook upgrade past its own health checks defeat the gates.
+func TestUnsafeUpgradeChecksRejected(t *testing.T) {
+	for name, mutate := range map[string]func(*snapshot.Snapshot){
+		"skipUpgradeChecks": func(s *snapshot.Snapshot) { s.Cluster.SkipUpgradeChecks = true },
+		"continueUpgradeAfterChecksEvenIfNotHealthy": func(s *snapshot.Snapshot) {
+			s.Cluster.ContinueUpgradeAfterChecksEvenIfNotHealthy = true
+		},
+	} {
+		s := healthy(t)
+		mutate(&s)
+		if !reasons(Preflight(s, rotate, Gates{}, Options{}), Reject)["UnsafeUpgradeChecks"] {
+			t.Errorf("%s: not rejected", name)
+		}
+	}
+	if reasons(Preflight(healthy(t), rotate, Gates{}, Options{}), Reject)["UnsafeUpgradeChecks"] {
+		t.Error("rejected a cluster with neither set")
+	}
+}

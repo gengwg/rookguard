@@ -278,6 +278,8 @@ func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI
 func clusterOf(u *unstructured.Unstructured) snapshot.Cluster {
 	c := snapshot.Cluster{Namespace: u.GetNamespace(), Name: u.GetName(), UID: string(u.GetUID()), RunLock: u.GetAnnotations()[RunAnnotation], Owner: OwnerOf(u.GetLabels(), u.GetAnnotations())}
 	c.EncryptedSpec = encryptedSpec(u)
+	c.SkipUpgradeChecks, _, _ = unstructured.NestedBool(u.Object, "spec", "skipUpgradeChecks")
+	c.ContinueUpgradeAfterChecksEvenIfNotHealthy, _, _ = unstructured.NestedBool(u.Object, "spec", "continueUpgradeAfterChecksEvenIfNotHealthy")
 	c.Image, _, _ = unstructured.NestedString(u.Object, "spec", "cephVersion", "image")
 	c.SpecRotationPolicy, _, _ = unstructured.NestedString(u.Object, "spec", "security", "cephx", "daemon", "keyRotationPolicy")
 	if g, ok, _ := unstructured.NestedFieldNoCopy(u.Object, "spec", "security", "cephx", "daemon", "keyGeneration"); ok {
