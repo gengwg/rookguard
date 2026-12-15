@@ -14,13 +14,14 @@ import (
 // controller's StorageUpgradePolicy. Durations are Go duration strings.
 type File struct {
 	Gates struct {
-		AllowedErrChecks       []string `json:"allowedErrChecks,omitempty"`
-		BlockingWarnChecks     []string `json:"blockingWarnChecks,omitempty"`
-		AllowEncryptedOSDs     bool     `json:"allowEncryptedOSDs,omitempty"`
-		MaxOSDsDown            *int     `json:"maxOSDsDown,omitempty"`
-		MaxPGsNotActivePercent *float64 `json:"maxPGsNotActivePercent,omitempty"`
-		SustainedFor           string   `json:"sustainedFor,omitempty"`
-		FSDegradedFor          string   `json:"fsDegradedFor,omitempty"`
+		AllowedErrChecks        []string `json:"allowedErrChecks,omitempty"`
+		BlockingWarnChecks      []string `json:"blockingWarnChecks,omitempty"`
+		AllowEncryptedOSDs      bool     `json:"allowEncryptedOSDs,omitempty"`
+		MaxOSDsDown             *int     `json:"maxOSDsDown,omitempty"`
+		MaxPGsNotActivePercent  *float64 `json:"maxPGsNotActivePercent,omitempty"`
+		SustainedFor            string   `json:"sustainedFor,omitempty"`
+		FSDegradedFor           string   `json:"fsDegradedFor,omitempty"`
+		CSIServiceAccountPrefix string   `json:"csiServiceAccountPrefix,omitempty"`
 	} `json:"gates,omitempty"`
 	Releases         Releases  `json:"releases,omitempty"`
 	Smoke            SmokeSpec `json:"smoke,omitempty"`
@@ -36,7 +37,7 @@ func (f File) Config() (Config, error) {
 	c.Gates = gate.Gates{
 		AllowedErrChecks: g.AllowedErrChecks, BlockingWarnChecks: g.BlockingWarnChecks,
 		AllowEncryptedOSDs: g.AllowEncryptedOSDs, MaxOSDsDown: g.MaxOSDsDown,
-		MaxPGsNotActivePercent: g.MaxPGsNotActivePercent,
+		MaxPGsNotActivePercent: g.MaxPGsNotActivePercent, CSIServiceAccountPrefix: g.CSIServiceAccountPrefix,
 	}
 	if g.SustainedFor != "" {
 		d, err := time.ParseDuration(g.SustainedFor)

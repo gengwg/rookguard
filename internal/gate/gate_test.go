@@ -275,10 +275,16 @@ func TestCSIPluginServiceAccounts(t *testing.T) {
 		{"only rbd in use", func(s *snapshot.Snapshot, g *Gates) {
 			s.CSI.Drivers, s.CSI.ServiceAccounts = []string{"rbd"}, plugins[:2]
 		}, false},
-		{"prefix", func(s *snapshot.Snapshot, g *Gates) {
+		{"prefix, unprefixed accounts", func(s *snapshot.Snapshot, g *Gates) {
 			g.CSIServiceAccountPrefix = "ceph-csi-"
 			s.CSI.ServiceAccounts = plugins
 		}, true},
+		{"prefix, prefixed accounts", func(s *snapshot.Snapshot, g *Gates) {
+			g.CSIServiceAccountPrefix = "ceph-csi-"
+			for _, n := range plugins {
+				s.CSI.ServiceAccounts = append(s.CSI.ServiceAccounts, "ceph-csi-"+n)
+			}
+		}, false},
 		{"names a Driver sets", func(s *snapshot.Snapshot, g *Gates) {
 			s.CSI.Drivers = []string{"rbd"}
 			s.CSI.DriverServiceAccounts = map[string]string{"rbd-ctrlplugin": "my-ctrl", "rbd-nodeplugin": "my-node"}

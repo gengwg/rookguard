@@ -7,12 +7,14 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/gengwg/rookguard/internal/snapshot"
 )
@@ -49,5 +51,25 @@ func TestCSI(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.DriverServiceAccounts, map[string]string{"rbd-nodeplugin": "my-node"}) {
 		t.Errorf("driver names %v", got.DriverServiceAccounts)
+	}
+}
+
+// On Rook 1.19 the Driver CRD may be absent: List answers 404, which is no error.
+func TestCSIWithoutDriverCRD(t *testing.T) {
+	kc := fake.NewClientset(
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "ceph-rbd"}, Provisioner: "rook-ceph.rbd.csi.ceph.com"},
+	)
+	dc := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{csiDriverGVR: "DriverList"})
+	dc.PrependReactor("list", "drivers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(csiDriverGVR.GroupResource(), "")
+	})
+	c := &Client{Kube: kc, Dyn: dc, T: Target{Namespace: "rook-ceph"}.withDefaults()}
+	got, err := c.csi(context.Background(), snapshot.Owner{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Drivers, []string{"rbd"}) || got.DriverServiceAccounts != nil {
+		t.Errorf("got %+v", got)
 	}
 }

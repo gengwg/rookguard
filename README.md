@@ -264,8 +264,9 @@ and CephFS every second; see `test/e2e`):
   new plugin pods are refused at admission. Existing mounts keep working, but no volume provisions or
   mounts on a new node. Preflight therefore refuses a 1.20 target (`CSIServiceAccountsMissing`)
   until the ServiceAccounts exist, outside the operator's own release, for every driver a
-  StorageClass uses; `test/e2e/csi-rbac.yaml` is an example. Once they exist, the new provisioner also waits for the old
-  one's leader lease to expire (137s) before it binds anything.
+  StorageClass uses; `test/e2e/csi-rbac.yaml` is an example. It checks that the accounts exist, not
+  their RBAC. Once they exist, the new provisioner waits for the old one's leader lease to expire
+  (137s) before it binds anything.
 - **The cluster chart renders `cephVersion` twice.** It renders one `cephVersion` from top-level
   `cephImage` (default a newer Ceph than many clusters run: v20.2.4 in chart v1.20.11) and another
   from `cephClusterSpec.cephVersion`, as two keys in one map, and the parser keeps one of them. Which
