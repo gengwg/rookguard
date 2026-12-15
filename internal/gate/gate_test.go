@@ -255,3 +255,53 @@ func TestDone(t *testing.T) {
 		t.Fatalf("OSD keys left behind not reported: %v", p)
 	}
 }
+
+func TestCSIPluginServiceAccounts(t *testing.T) {
+	plugins := []string{"rbd-ctrlplugin-sa", "rbd-nodeplugin-sa", "cephfs-ctrlplugin-sa", "cephfs-nodeplugin-sa"}
+	from119 := func() snapshot.Snapshot {
+		s := healthy(t)
+		s.Operator.Image = "docker.io/rook/ceph:v1.19.5"
+		s.CSI = snapshot.CSI{Drivers: []string{"cephfs", "rbd"}}
+		return s
+	}
+	cases := []struct {
+		name   string
+		mutate func(*snapshot.Snapshot, *Gates)
+		reject bool
+	}{
+		{"missing on a 1.19 start", func(s *snapshot.Snapshot, g *Gates) {}, true},
+		{"present", func(s *snapshot.Snapshot, g *Gates) { s.CSI.ServiceAccounts = plugins }, false},
+		{"one missing", func(s *snapshot.Snapshot, g *Gates) { s.CSI.ServiceAccounts = plugins[:3] }, true},
+		{"only rbd in use", func(s *snapshot.Snapshot, g *Gates) {
+			s.CSI.Drivers, s.CSI.ServiceAccounts = []string{"rbd"}, plugins[:2]
+		}, false},
+		{"prefix", func(s *snapshot.Snapshot, g *Gates) {
+			g.CSIServiceAccountPrefix = "ceph-csi-"
+			s.CSI.ServiceAccounts = plugins
+		}, true},
+		{"names a Driver sets", func(s *snapshot.Snapshot, g *Gates) {
+			s.CSI.Drivers = []string{"rbd"}
+			s.CSI.DriverServiceAccounts = map[string]string{"rbd-ctrlplugin": "my-ctrl", "rbd-nodeplugin": "my-node"}
+			s.CSI.ServiceAccounts = []string{"my-ctrl", "my-node"}
+		}, false},
+		{"a Driver names one, the other defaults", func(s *snapshot.Snapshot, g *Gates) {
+			s.CSI.Drivers = []string{"rbd"}
+			s.CSI.DriverServiceAccounts = map[string]string{"rbd-ctrlplugin": "my-ctrl"}
+			s.CSI.ServiceAccounts = []string{"my-ctrl"}
+		}, true},
+		{"no driver in use", func(s *snapshot.Snapshot, g *Gates) { s.CSI.Drivers = nil }, false},
+	}
+	for _, c := range cases {
+		s, g := from119(), Gates{}
+		c.mutate(&s, &g)
+		fs := Preflight(s, rotate, g, Options{})
+		if got := reasons(fs, Reject)["CSIServiceAccountsMissing"]; got != c.reject {
+			t.Errorf("%s: rejected=%v, want %v; findings %+v", c.name, got, c.reject, fs)
+		}
+	}
+	// Below 1.20 Rook runs its own CSI pods, which need none of these.
+	s := from119()
+	if reasons(Preflight(s, Target{}, Gates{}, Options{}), Reject)["CSIServiceAccountsMissing"] {
+		t.Error("rejected a target that stays on Rook 1.19")
+	}
+}

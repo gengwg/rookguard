@@ -70,6 +70,7 @@ spec:
                         maxPGsNotActivePercent: {type: number, minimum: 0}
                         sustainedFor: {type: string, description: "Go duration, e.g. 15m"}
                         fsDegradedFor: {type: string, description: "Go duration; how long CephFS may stay degraded (default 10m)"}
+                        csiServiceAccountPrefix: {type: string, description: "the rook-ceph chart's csiServiceAccountPrefix; names the CSI plugin ServiceAccounts preflight requires for Rook 1.20+"}
                     releases:
                       type: object
                       properties:

@@ -37,6 +37,7 @@ var (
 	cephFilesystemGVR  = schema.GroupVersionResource{Group: "ceph.rook.io", Version: "v1", Resource: "cephfilesystems"}
 	cephObjectStoreGVR = schema.GroupVersionResource{Group: "ceph.rook.io", Version: "v1", Resource: "cephobjectstores"}
 	cephNFSGVR         = schema.GroupVersionResource{Group: "ceph.rook.io", Version: "v1", Resource: "cephnfses"}
+	csiDriverGVR       = schema.GroupVersionResource{Group: "csi.ceph.io", Version: "v1", Resource: "drivers"}
 )
 
 // PausedReplicasAnnotation on the operator Deployment records how many
@@ -198,6 +199,10 @@ func (c *Client) Snapshot(ctx context.Context) (snapshot.Snapshot, error) {
 		s.DoNotReconcile = append(s.DoNotReconcile, d.Name)
 	}
 
+	if s.CSI, err = c.csi(ctx, s.Operator.Owner); err != nil {
+		return s, err
+	}
+
 	out, err := c.Ceph(ctx, "status", "--format", "json")
 	if err != nil {
 		s.CephErr = err.Error()
@@ -207,6 +212,67 @@ func (c *Client) Snapshot(ctx context.Context) (snapshot.Snapshot, error) {
 		s.Ceph = &st
 	}
 	return s, nil
+}
+
+// csi reads which CSI drivers of this operator are in use, the
+// ServiceAccounts their plugins could run under, and any names a Driver sets.
+// ServiceAccounts of the operator's own Helm release do not count: the
+// Rook 1.19 chart renders the plugin ServiceAccounts and the 1.20 chart does
+// not, so the upgrade deletes them.
+func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI, error) {
+	var out snapshot.CSI
+	ns := c.T.OperatorNamespace
+	scs, err := c.Kube.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return out, fmt.Errorf("list StorageClasses: %w", err)
+	}
+	inUse := map[string]bool{}
+	for _, sc := range scs.Items {
+		for _, d := range []string{"rbd", "cephfs"} {
+			if sc.Provisioner == ns+"."+d+".csi.ceph.com" {
+				inUse[d] = true
+			}
+		}
+	}
+	for _, d := range []string{"cephfs", "rbd"} {
+		if inUse[d] {
+			out.Drivers = append(out.Drivers, d)
+		}
+	}
+	sas, err := c.Kube.CoreV1().ServiceAccounts(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return out, fmt.Errorf("list ServiceAccounts: %w", err)
+	}
+	for _, sa := range sas.Items {
+		if operator.Kind == "Helm" && sa.Annotations["meta.helm.sh/release-name"] == operator.Release &&
+			sa.Annotations["meta.helm.sh/release-namespace"] == operator.Namespace {
+			continue
+		}
+		out.ServiceAccounts = append(out.ServiceAccounts, sa.Name)
+	}
+	// Drivers exist only from Rook 1.20.
+	drivers, err := c.Dyn.Resource(csiDriverGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return out, fmt.Errorf("list CSI Drivers: %w", err)
+	}
+	if drivers != nil {
+		for _, dr := range drivers.Items {
+			for _, d := range []string{"rbd", "cephfs"} {
+				if dr.GetName() != ns+"."+d+".csi.ceph.com" {
+					continue
+				}
+				for field, plugin := range map[string]string{"controllerPlugin": d + "-ctrlplugin", "nodePlugin": d + "-nodeplugin"} {
+					if n, _, _ := unstructured.NestedString(dr.Object, "spec", field, "serviceAccountName"); n != "" {
+						if out.DriverServiceAccounts == nil {
+							out.DriverServiceAccounts = map[string]string{}
+						}
+						out.DriverServiceAccounts[plugin] = n
+					}
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 func clusterOf(u *unstructured.Unstructured) snapshot.Cluster {

@@ -6,6 +6,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 ROOK_FROM=${ROOK_FROM:-v1.20.0}
+ROOK_FROM=v${ROOK_FROM#v}
 
 kubectl get nodes >/dev/null
 
@@ -13,7 +14,7 @@ kubectl get nodes >/dev/null
 extra=()
 case $ROOK_FROM in v1.19.*) extra=(--set csi.cephcsi.tag=null) ;; esac
 helm upgrade --install rook-ceph rook-ceph --repo https://charts.rook.io/release --version "$ROOK_FROM" \
-  -n rook-ceph --create-namespace -f "$here/values/operator.yaml" "${extra[@]}" --wait --timeout 10m
+  -n rook-ceph --create-namespace -f "$here/values/operator.yaml" ${extra[@]+"${extra[@]}"} --wait --timeout 10m
 kubectl -n rook-ceph rollout status deploy/rook-ceph-operator --timeout=5m
 
 helm upgrade --install rook-ceph-cluster rook-ceph-cluster --repo https://charts.rook.io/release --version "$ROOK_FROM" \
@@ -41,8 +42,10 @@ ceph -s
 # undersized. Put it on an OSD failure domain like the other test pools.
 kubectl -n rook-ceph exec deploy/rook-ceph-tools -- sh -c \
   'ceph osd crush rule create-replicated e2e-osd default osd 2>/dev/null; ceph osd pool set .mgr crush_rule e2e-osd'
-# Rook v1.19 runs the CSI plugins itself; only v1.20.0 needs the Driver objects.
-case $ROOK_FROM in v1.20.0) kubectl apply -f "$here/csi-drivers.yaml" ;; esac
+# Rook v1.19 runs the CSI plugins itself, and run.sh adds their 1.20
+# ServiceAccounts once it has seen preflight refuse without them. v1.20.0
+# needs them and the Driver objects to have working volumes at all.
+case $ROOK_FROM in v1.20.0) kubectl apply -f "$here/csi-rbac.yaml" -f "$here/csi-drivers.yaml" ;; esac
 echo "waiting for all PGs active+clean"
 for i in $(seq 1 60); do
   ceph pg stat 2>/dev/null | grep -qE '^[0-9]+ pgs: [0-9]+ active\+clean;' && break

@@ -140,6 +140,7 @@ gates:
   maxPGsNotActivePercent: 2
   sustainedFor: 15m
   fsDegradedFor: 10m               # CephFS may be degraded this long (an MDS failover is seconds)
+  csiServiceAccountPrefix: ""      # the rook-ceph chart's csiServiceAccountPrefix, for the CSI gate
 releases:                          # default: found from Helm's annotations
   operator:
     name: rook-ceph
@@ -256,6 +257,15 @@ and CephFS every second; see `test/e2e`):
 - **The toolbox needs a restart** once the admin key rotates (`handle_auth_bad_method`, errno 13).
 - **Rook v1.20.0 creates no CSI `Driver` objects**, so new PVCs stay Pending until they exist; later
   1.20 releases create them.
+- **No Rook 1.20 chart creates the CSI plugins' ServiceAccounts.** ceph-csi-operator runs the
+  plugins as `<prefix>{rbd,cephfs}-{ctrl,node}plugin-sa` (or the names a `Driver` sets). The v1.19
+  chart renders them and their RBAC with the prefix `ceph-csi-`; the v1.20 chart (checked through
+  v1.20.11) renders neither and sets the prefix to `""`, so the upgrade deletes the old ones and the
+  new plugin pods are refused at admission. Existing mounts keep working, but no volume provisions or
+  mounts on a new node. Preflight therefore refuses a 1.20 target (`CSIServiceAccountsMissing`)
+  until the ServiceAccounts exist, outside the operator's own release, for every driver a
+  StorageClass uses; `test/e2e/csi-rbac.yaml` is an example. Once they exist, the new provisioner also waits for the old
+  one's leader lease to expire (137s) before it binds anything.
 - **The cluster chart renders `cephVersion` twice.** It renders one `cephVersion` from top-level
   `cephImage` (default a newer Ceph than many clusters run: v20.2.4 in chart v1.20.11) and another
   from `cephClusterSpec.cephVersion`, as two keys in one map, and the parser keeps one of them. Which

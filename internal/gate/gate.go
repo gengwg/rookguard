@@ -30,6 +30,10 @@ type Gates struct {
 	// FSDegradedFor is how long a degraded CephFS (FS_DEGRADED, MDS_ALL_DOWN)
 	// may last; an MDS failover degrades it for seconds, a stuck replay for good.
 	FSDegradedFor time.Duration `json:"fsDegradedFor,omitempty"`
+	// CSIServiceAccountPrefix is the rook-ceph chart's csiServiceAccountPrefix
+	// (ceph-csi-operator's CSI_SERVICE_ACCOUNT_PREFIX), which names the CSI
+	// plugin ServiceAccounts on Rook 1.20 and later.
+	CSIServiceAccountPrefix string `json:"csiServiceAccountPrefix,omitempty"`
 }
 
 // Int and Float return pointers for the breaker thresholds.
@@ -305,10 +309,45 @@ func versionGates(s snapshot.Snapshot, t Target, g Gates) []Finding {
 		}
 	}
 
+	if f, ok := csiGate(s, targetRook, g.CSIServiceAccountPrefix); ok {
+		out = append(out, f)
+	}
+
 	if targetRook == curRook && targetCeph == curCeph && !t.RotateDaemonKeys {
 		add("Target", "NothingToDo", Reject, "cluster is already at Rook %s and Ceph %s, and no key rotation was asked for", curRook, curCeph)
 	}
 	return out
+}
+
+// csiGate checks, for a target of Rook 1.20 or later, that every CSI driver
+// in use has its plugin ServiceAccounts. Without them the plugin pods are
+// refused at admission: existing mounts keep working, but no volume
+// provisions or mounts on a new node, and from a 1.19 start Rook has already
+// removed its own CSI pods.
+func csiGate(s snapshot.Snapshot, targetRook version.V, prefix string) (Finding, bool) {
+	if targetRook.Less(version.V{Major: 1, Minor: 20}) || len(s.CSI.Drivers) == 0 {
+		return Finding{}, false
+	}
+	have := map[string]bool{}
+	for _, n := range s.CSI.ServiceAccounts {
+		have[n] = true
+	}
+	var missing []string
+	for _, d := range s.CSI.Drivers {
+		for _, plugin := range []string{d + "-ctrlplugin", d + "-nodeplugin"} {
+			n := s.CSI.DriverServiceAccounts[plugin]
+			if n == "" {
+				n = prefix + plugin + "-sa"
+			}
+			if !have[n] {
+				missing = append(missing, n)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		return finding("CSIServiceAccounts", "CSIServiceAccountsMissing", Reject, fmt.Sprintf("Rook %s runs the %s CSI plugins under ServiceAccounts that neither Rook nor its chart creates; create %s in %s with their RBAC first, or no volume will provision or mount", targetRook, strings.Join(s.CSI.Drivers, " and "), strings.Join(missing, ", "), s.Operator.Namespace)), true
+	}
+	return finding("CSIServiceAccounts", "", Pass, fmt.Sprintf("CSI plugin ServiceAccounts present for %s", strings.Join(s.CSI.Drivers, ", "))), true
 }
 
 func ownerGates(s snapshot.Snapshot, t Target, o Options) []Finding {

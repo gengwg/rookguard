@@ -13,6 +13,16 @@ target=(--rook-version "$ROOK_TO" --ceph-image quay.io/ceph/ceph:v19.2.7 --rotat
 log() { echo "$(date +%T) $*"; }
 writefails() { kubectl -n e2e-io logs writer | grep -c WRITE-FAIL || true; }
 
+case $ROOK_FROM in v1.19.*)
+  log "0. preflight: Rook 1.20 refused without the CSI plugin ServiceAccounts"
+  rc=0; out=$("$rg" check "${target[@]}" --json) || rc=$?
+  if [ "$rc" != 3 ] || ! jq -e '.findings[] | select(.reason == "CSIServiceAccountsMissing")' <<<"$out" >/dev/null; then
+    log "FAIL: preflight did not refuse a 1.20 upgrade without the CSI plugin ServiceAccounts (exit $rc)"; exit 1
+  fi
+  kubectl apply -f "$here/csi-rbac.yaml"
+  log "0. preflight: ServiceAccounts created" ;;
+esac
+
 log "0. rollback: the hold succeeds, the cluster chart cannot be fetched"
 for i in $(seq 1 40); do "$rg" check "${target[@]}" >/dev/null && break; sleep 15; done
 state=$(mktemp -p . rookguard-state.XXXXXX.json); rm -f "$state"
