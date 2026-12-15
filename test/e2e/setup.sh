@@ -38,7 +38,8 @@ ceph -s
 # undersized. Put it on an OSD failure domain like the other test pools.
 kubectl -n rook-ceph exec deploy/rook-ceph-tools -- sh -c \
   'ceph osd crush rule create-replicated e2e-osd default osd 2>/dev/null; ceph osd pool set .mgr crush_rule e2e-osd'
-kubectl apply -f "$here/csi-drivers.yaml"
+# Rook v1.19 runs the CSI plugins itself; only v1.20.0 needs the Driver objects.
+case $ROOK_FROM in v1.20.0) kubectl apply -f "$here/csi-drivers.yaml" ;; esac
 echo "waiting for all PGs active+clean"
 for i in $(seq 1 60); do
   ceph pg stat 2>/dev/null | grep -qE '^[0-9]+ pgs: [0-9]+ active\+clean;' && break

@@ -46,6 +46,11 @@ type Release struct {
 	// PostRenderer is a command that reads rendered manifests on stdin and
 	// writes the manifests to apply on stdout.
 	PostRenderer []string `json:"postRenderer,omitempty"`
+	// Values are chart values set on every upgrade of this release, over the
+	// deployed values and under rookguard's own (images, scaleDownOperator).
+	// For a change that has to land with the upgrade, such as more memory for
+	// the operator during a key rotation.
+	Values map[string]any `json:"values,omitempty"`
 }
 
 func (h Helm) config(ns string) (*action.Configuration, *cli.EnvSettings, error) {
@@ -183,7 +188,7 @@ func (h Helm) Upgrade(ctx context.Context, r Release, chartVersion string, set m
 	if err != nil {
 		return 0, fmt.Errorf("load chart %s: %w", path, err)
 	}
-	vals := Merge(cur.Values, set)
+	vals := upgradeValues(cur.Values, r, set)
 	res, err := up.RunWithContext(ctx, r.Name, ch, vals)
 	if err != nil {
 		return 0, fmt.Errorf("upgrade %s/%s to %s: %w", r.Namespace, r.Name, chartVersion, err)
@@ -236,6 +241,12 @@ func isPathOrOCI(chart string) bool {
 	}
 	_, err := os.Stat(chart)
 	return err == nil
+}
+
+// upgradeValues layers an upgrade's values: the deployed ones, then the
+// release's configured values, then rookguard's own, which win.
+func upgradeValues(deployed map[string]any, r Release, set map[string]any) map[string]any {
+	return Merge(Merge(deployed, r.Values), set)
 }
 
 // Merge deep-merges b over a, returning a new map. Maps merge; any other

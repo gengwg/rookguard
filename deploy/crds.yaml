@@ -82,6 +82,10 @@ spec:
                             chart: {type: string}
                             serverSideApply: {type: string, enum: ["true", "false", "auto"]}
                             postRenderer: {type: array, items: {type: string}}
+                            values:
+                              type: object
+                              description: "Chart values set on every upgrade of this release, over the deployed ones; rookguard's own keys win"
+                              x-kubernetes-preserve-unknown-fields: true
                         cluster: *release
                     smoke:
                       type: object

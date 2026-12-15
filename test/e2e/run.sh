@@ -7,6 +7,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 rg="$here/../../bin/rookguard"
 ROOK_TO=${ROOK_TO:-v1.20.10}
 ROOK_TO=v${ROOK_TO#v}
+ROOK_FROM=${ROOK_FROM:-v1.20.0}
+ROOK_FROM=v${ROOK_FROM#v}
 target=(--rook-version "$ROOK_TO" --ceph-image quay.io/ceph/ceph:v19.2.7 --rotate-daemon-keys)
 log() { echo "$(date +%T) $*"; }
 writefails() { kubectl -n e2e-io logs writer | grep -c WRITE-FAIL || true; }
@@ -21,10 +23,10 @@ jq -r '"0. rollback: \(.phase) \(.reason)"' "$state"
 [ "$(jq -r .reason "$state")" = ApplyFailed ]
 rm -f "$state"
 kubectl -n rook-ceph rollout status deploy/rook-ceph-operator --timeout=5m
-[ "$(kubectl -n rook-ceph get deploy rook-ceph-operator -o jsonpath='{.spec.template.spec.containers[0].image}')" = docker.io/rook/ceph:v1.20.0 ]
+[ "$(kubectl -n rook-ceph get deploy rook-ceph-operator -o jsonpath='{.spec.template.spec.containers[0].image}')" = "docker.io/rook/ceph:$ROOK_FROM" ]
 [ "$(kubectl -n rook-ceph get cephcluster rook-ceph -o jsonpath='{.spec.cephVersion.image}')" = quay.io/ceph/ceph:v19.2.3 ]
 [ -z "$(kubectl -n rook-ceph get cephcluster rook-ceph -o jsonpath='{.metadata.annotations.rookguard\.io/run}')" ]
-log "0. rollback: operator back on v1.20.0 and running, CephCluster unchanged, lock released"
+log "0. rollback: operator back on $ROOK_FROM and running, CephCluster unchanged, lock released"
 
 log "1. CLI: preflight"
 for i in $(seq 1 40); do "$rg" check "${target[@]}" >/dev/null && break; sleep 15; done
@@ -54,6 +56,12 @@ log "1. CLI: watching after the resume: $(jq -r .message "$state")"
 wait $apply
 rm -f "$state"
 log "1. CLI: write failures during the run: $(( $(writefails) - before ))"
+# The config's release values landed with the upgrade, and the cluster chart's
+# top-level cephImage names the same Ceph as cephClusterSpec.cephVersion.
+[ "$(op '{.spec.template.spec.containers[0].resources.limits.memory}')" = 2Gi ] || { log "FAIL: operator memory limit not raised"; exit 1; }
+[ "$(helm -n rook-ceph get values rook-ceph-cluster -o json | jq -r '.cephImage.repository + ":" + .cephImage.tag')" = quay.io/ceph/ceph:v19.2.7 ] ||
+  { log "FAIL: cephImage not pinned to the target"; exit 1; }
+log "1. CLI: operator limit 2Gi from the config, cephImage pinned to the target"
 
 log "2. tenant guardrails"
 alice() { kubectl --as=alice --as-group=storage-tenants "$@"; }

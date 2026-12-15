@@ -15,7 +15,7 @@ minikube delete -p "$PROFILE" >/dev/null 2>&1 || true
 minikube start -p "$PROFILE" --driver=qemu2 --extra-disks=3 --disk-size=40g --memory=10g --cpus=6 \
   --kubernetes-version=v1.34.3 ${MINIKUBE_FLAGS:-}
 
-log "Rook v1.20.0, Ceph 19.2.3"
+log "Rook ${ROOK_FROM:-v1.20.0}, Ceph 19.2.3"
 "$here/setup.sh"
 kubectl apply -f "$here/writer.yaml"
 kubectl -n e2e-io wait pod/writer --for=condition=Ready --timeout=10m
