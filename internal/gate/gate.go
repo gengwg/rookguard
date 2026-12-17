@@ -337,8 +337,11 @@ func versionGates(s snapshot.Snapshot, t Target, g Gates) []Finding {
 // provisions or mounts on a new node, and from a 1.19 start Rook has already
 // removed its own CSI pods.
 func csiGate(s snapshot.Snapshot, targetRook version.V, prefix string) (Finding, bool) {
-	if targetRook.Less(version.V{Major: 1, Minor: 20}) || len(s.CSI.Drivers) == 0 {
+	if targetRook.Less(version.V{Major: 1, Minor: 20}) {
 		return Finding{}, false
+	}
+	if len(s.CSI.Drivers) == 0 {
+		return finding("CSIServiceAccounts", "", Pass, "no CSI driver found (no StorageClass, plugin DaemonSet or Driver), so the plugin ServiceAccount check was skipped"), true
 	}
 	have := map[string]bool{}
 	for _, n := range s.CSI.ServiceAccounts {
@@ -357,7 +360,7 @@ func csiGate(s snapshot.Snapshot, targetRook version.V, prefix string) (Finding,
 		}
 	}
 	if len(missing) > 0 {
-		return finding("CSIServiceAccounts", "CSIServiceAccountsMissing", Reject, fmt.Sprintf("Rook %s runs the %s CSI plugins under ServiceAccounts that neither Rook nor its chart creates; create %s in %s with their RBAC first, or no volume will provision or mount", targetRook, strings.Join(s.CSI.Drivers, " and "), strings.Join(missing, ", "), s.Operator.Namespace)), true
+		return finding("CSIServiceAccounts", "CSIServiceAccountsMissing", Reject, fmt.Sprintf("Rook %s runs the %s CSI plugins under ServiceAccounts that the Rook 1.20 chart does not create; create %s in %s with their RBAC first, or no volume will provision or mount", targetRook, strings.Join(s.CSI.Drivers, " and "), strings.Join(missing, ", "), s.Operator.Namespace)), true
 	}
 	return finding("CSIServiceAccounts", "", Pass, fmt.Sprintf("CSI plugin ServiceAccounts present for %s", strings.Join(s.CSI.Drivers, ", "))), true
 }

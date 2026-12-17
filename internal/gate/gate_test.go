@@ -330,3 +330,19 @@ func TestUnsafeUpgradeChecksRejected(t *testing.T) {
 		t.Error("rejected a cluster with neither set")
 	}
 }
+
+// No driver found is visible, not a silent skip.
+func TestCSIGateNoDriverIsReported(t *testing.T) {
+	s := healthy(t)
+	s.Operator.Image = "docker.io/rook/ceph:v1.19.5"
+	s.CSI = snapshot.CSI{}
+	var found bool
+	for _, f := range Preflight(s, rotate, Gates{}, Options{}) {
+		if f.Gate == "CSIServiceAccounts" && f.Verdict == Pass && strings.Contains(f.Message, "skipped") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("want a CSIServiceAccounts pass finding that says the check was skipped")
+	}
+}

@@ -219,6 +219,8 @@ func (c *Client) Snapshot(ctx context.Context) (snapshot.Snapshot, error) {
 // ServiceAccounts of the operator's own Helm release do not count: the
 // Rook 1.19 chart renders the plugin ServiceAccounts and the 1.20 chart does
 // not, so the upgrade deletes them.
+var csiDrivers = []string{"rbd", "cephfs"}
+
 func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI, error) {
 	var out snapshot.CSI
 	ns := c.T.OperatorNamespace
@@ -226,17 +228,27 @@ func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI
 	if err != nil {
 		return out, fmt.Errorf("list StorageClasses: %w", err)
 	}
+	// A driver is in use when a StorageClass of this operator provisions with it,
+	// or its node plugin runs here, or a Driver object names it. The last two
+	// also hold when csiDriverNamePrefix renames the provisioner, and when no
+	// StorageClass names it (static PVs, snapshot classes).
 	inUse := map[string]bool{}
 	for _, sc := range scs.Items {
-		for _, d := range []string{"rbd", "cephfs"} {
+		for _, d := range csiDrivers {
 			if sc.Provisioner == ns+"."+d+".csi.ceph.com" {
 				inUse[d] = true
 			}
 		}
 	}
-	for _, d := range []string{"cephfs", "rbd"} {
-		if inUse[d] {
-			out.Drivers = append(out.Drivers, d)
+	dss, err := c.Kube.AppsV1().DaemonSets(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return out, fmt.Errorf("list DaemonSets: %w", err)
+	}
+	for _, ds := range dss.Items {
+		for _, d := range csiDrivers {
+			if strings.HasSuffix(ds.Name, "."+d+".csi.ceph.com-nodeplugin") {
+				inUse[d] = true
+			}
 		}
 	}
 	sas, err := c.Kube.CoreV1().ServiceAccounts(ns).List(ctx, metav1.ListOptions{})
@@ -244,8 +256,12 @@ func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI
 		return out, fmt.Errorf("list ServiceAccounts: %w", err)
 	}
 	for _, sa := range sas.Items {
-		if operator.Kind == "Helm" && sa.Annotations["meta.helm.sh/release-name"] == operator.Release &&
-			sa.Annotations["meta.helm.sh/release-namespace"] == operator.Namespace {
+		// A Helm-owned account can go with a release. Skip the operator's own
+		// release's, and every Helm-owned one when the operator's owner is not
+		// known to be Helm, so the gate fails closed instead of counting an
+		// account the upgrade deletes.
+		if rel := sa.Annotations["meta.helm.sh/release-name"]; rel != "" &&
+			(operator.Kind != "Helm" || (rel == operator.Release && sa.Annotations["meta.helm.sh/release-namespace"] == operator.Namespace)) {
 			continue
 		}
 		out.ServiceAccounts = append(out.ServiceAccounts, sa.Name)
@@ -257,10 +273,11 @@ func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI
 	}
 	if drivers != nil {
 		for _, dr := range drivers.Items {
-			for _, d := range []string{"rbd", "cephfs"} {
-				if dr.GetName() != ns+"."+d+".csi.ceph.com" {
+			for _, d := range csiDrivers {
+				if !strings.HasSuffix(dr.GetName(), "."+d+".csi.ceph.com") {
 					continue
 				}
+				inUse[d] = true
 				for field, plugin := range map[string]string{"controllerPlugin": d + "-ctrlplugin", "nodePlugin": d + "-nodeplugin"} {
 					if n, _, _ := unstructured.NestedString(dr.Object, "spec", field, "serviceAccountName"); n != "" {
 						if out.DriverServiceAccounts == nil {
@@ -270,6 +287,11 @@ func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI
 					}
 				}
 			}
+		}
+	}
+	for _, d := range []string{"cephfs", "rbd"} {
+		if inUse[d] {
+			out.Drivers = append(out.Drivers, d)
 		}
 	}
 	return out, nil

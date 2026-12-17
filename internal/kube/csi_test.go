@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -71,5 +72,63 @@ func TestCSIWithoutDriverCRD(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Drivers, []string{"rbd"}) || got.DriverServiceAccounts != nil {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// csiDriverNamePrefix renames the provisioner, so no StorageClass matches the
+// operator's namespace; the node plugin DaemonSet still shows the driver in use.
+func TestCSIDriverInUseWithRenamedPrefix(t *testing.T) {
+	kc := fake.NewClientset(
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "ceph-rbd"}, Provisioner: "custom.rbd.csi.ceph.com"},
+		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "custom.rbd.csi.ceph.com-nodeplugin", Namespace: "rook-ceph"}},
+	)
+	dc := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{csiDriverGVR: "DriverList"})
+	c := &Client{Kube: kc, Dyn: dc, T: Target{Namespace: "rook-ceph"}.withDefaults()}
+	got, err := c.csi(context.Background(), snapshot.Owner{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Drivers, []string{"rbd"}) {
+		t.Errorf("drivers %v, want [rbd]: a node plugin DaemonSet is evidence of use", got.Drivers)
+	}
+}
+
+// A Driver object alone (static PVs, snapshot classes only) is evidence of use too.
+func TestCSIDriverObjectAloneIsInUse(t *testing.T) {
+	kc := fake.NewClientset()
+	driver := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "csi.ceph.io/v1", "kind": "Driver",
+		"metadata": map[string]any{"name": "custom.cephfs.csi.ceph.com", "namespace": "rook-ceph"},
+	}}
+	dc := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{csiDriverGVR: "DriverList"}, driver)
+	c := &Client{Kube: kc, Dyn: dc, T: Target{Namespace: "rook-ceph"}.withDefaults()}
+	got, err := c.csi(context.Background(), snapshot.Owner{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Drivers, []string{"cephfs"}) {
+		t.Errorf("drivers %v, want [cephfs]", got.Drivers)
+	}
+}
+
+// When the operator's owner is not known to be Helm, a Helm-owned account can
+// still be deleted by its release, so it must not count as present.
+func TestCSIHelmOwnedAccountDoesNotCountWhenOwnerUnknown(t *testing.T) {
+	helm := map[string]string{"meta.helm.sh/release-name": "other", "meta.helm.sh/release-namespace": "rook-ceph"}
+	kc := fake.NewClientset(
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "ceph-csi-rbd-ctrlplugin-sa", Namespace: "rook-ceph", Annotations: helm}},
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "rbd-nodeplugin-sa", Namespace: "rook-ceph"}},
+	)
+	dc := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{csiDriverGVR: "DriverList"})
+	c := &Client{Kube: kc, Dyn: dc, T: Target{Namespace: "rook-ceph"}.withDefaults()}
+	got, err := c.csi(context.Background(), snapshot.Owner{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.ServiceAccounts, []string{"rbd-nodeplugin-sa"}) {
+		t.Errorf("service accounts %v, want only the unowned one", got.ServiceAccounts)
 	}
 }

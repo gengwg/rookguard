@@ -268,7 +268,7 @@ and CephFS every second; see `test/e2e`):
   their RBAC, and discounts only those of a Helm-owned operator release (not one Flux or Argo CD
   manages, which needs `allowGitOpsDrift` anyway). Reading them needs list rights on
   StorageClasses, ServiceAccounts and `csi.ceph.io` Drivers. Once they exist, the new provisioner waits for the old one's leader lease to expire
-  (137s) before it binds anything.
+  (137s when measured once) before it binds anything.
 - **The cluster chart renders `cephVersion` twice.** It renders one `cephVersion` from top-level
   `cephImage` (default a newer Ceph than many clusters run: v20.2.4 in chart v1.20.11) and another
   from `cephClusterSpec.cephVersion`, as two keys in one map, and the parser keeps one of them. Which
