@@ -37,6 +37,7 @@ var (
 	cephFilesystemGVR  = schema.GroupVersionResource{Group: "ceph.rook.io", Version: "v1", Resource: "cephfilesystems"}
 	cephObjectStoreGVR = schema.GroupVersionResource{Group: "ceph.rook.io", Version: "v1", Resource: "cephobjectstores"}
 	cephNFSGVR         = schema.GroupVersionResource{Group: "ceph.rook.io", Version: "v1", Resource: "cephnfses"}
+	csiDriverGVR       = schema.GroupVersionResource{Group: "csi.ceph.io", Version: "v1", Resource: "drivers"}
 )
 
 // PausedReplicasAnnotation on the operator Deployment records how many
@@ -198,6 +199,10 @@ func (c *Client) Snapshot(ctx context.Context) (snapshot.Snapshot, error) {
 		s.DoNotReconcile = append(s.DoNotReconcile, d.Name)
 	}
 
+	if s.CSI, err = c.csi(ctx, s.Operator.Owner); err != nil {
+		return s, err
+	}
+
 	out, err := c.Ceph(ctx, "status", "--format", "json")
 	if err != nil {
 		s.CephErr = err.Error()
@@ -209,9 +214,103 @@ func (c *Client) Snapshot(ctx context.Context) (snapshot.Snapshot, error) {
 	return s, nil
 }
 
+// csi reads which CSI drivers of this operator are in use, the
+// ServiceAccounts their plugins could run under, and any names a Driver sets.
+// ServiceAccounts of the operator's own Helm release do not count: the
+// Rook 1.19 chart renders the plugin ServiceAccounts and the 1.20 chart does
+// not, so the upgrade deletes them.
+var csiDrivers = []string{"rbd", "cephfs"}
+
+// isDriverName reports whether name is the CSI driver name of type d, with or
+// without the csiDriverNamePrefix in front ("rbd.csi.ceph.com", "x.rbd.csi.ceph.com").
+func isDriverName(name, d string) bool {
+	return name == d+".csi.ceph.com" || strings.HasSuffix(name, "."+d+".csi.ceph.com")
+}
+
+func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI, error) {
+	var out snapshot.CSI
+	ns := c.T.OperatorNamespace
+	scs, err := c.Kube.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return out, fmt.Errorf("list StorageClasses: %w", err)
+	}
+	// A driver is in use when a StorageClass of this operator provisions with it,
+	// or its node plugin runs here, or a Driver object names it. The last two
+	// also hold when csiDriverNamePrefix renames the provisioner, and when no
+	// StorageClass names it (static PVs, snapshot classes).
+	inUse := map[string]bool{}
+	for _, sc := range scs.Items {
+		for _, d := range csiDrivers {
+			if sc.Provisioner == ns+"."+d+".csi.ceph.com" {
+				inUse[d] = true
+			}
+		}
+	}
+	dss, err := c.Kube.AppsV1().DaemonSets(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return out, fmt.Errorf("list DaemonSets: %w", err)
+	}
+	for _, ds := range dss.Items {
+		for _, d := range csiDrivers {
+			// ceph-csi-operator names the node plugin <driver>-nodeplugin; Rook's
+			// built-in CSI (ROOK_USE_CSI_OPERATOR=false) creates csi-<d>plugin.
+			if isDriverName(strings.TrimSuffix(ds.Name, "-nodeplugin"), d) && strings.HasSuffix(ds.Name, "-nodeplugin") ||
+				ds.Name == "csi-"+d+"plugin" {
+				inUse[d] = true
+			}
+		}
+	}
+	sas, err := c.Kube.CoreV1().ServiceAccounts(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return out, fmt.Errorf("list ServiceAccounts: %w", err)
+	}
+	for _, sa := range sas.Items {
+		// A Helm-owned account can go with a release. Skip the operator's own
+		// release's, and every Helm-owned one when the operator's owner is not
+		// known to be Helm, so the gate fails closed instead of counting an
+		// account the upgrade deletes.
+		if rel := sa.Annotations["meta.helm.sh/release-name"]; rel != "" &&
+			(operator.Kind != "Helm" || (rel == operator.Release && sa.Annotations["meta.helm.sh/release-namespace"] == operator.Namespace)) {
+			continue
+		}
+		out.ServiceAccounts = append(out.ServiceAccounts, sa.Name)
+	}
+	// Drivers exist only from Rook 1.20.
+	drivers, err := c.Dyn.Resource(csiDriverGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return out, fmt.Errorf("list CSI Drivers: %w", err)
+	}
+	if drivers != nil {
+		for _, dr := range drivers.Items {
+			for _, d := range csiDrivers {
+				if !isDriverName(dr.GetName(), d) {
+					continue
+				}
+				inUse[d] = true
+				for field, plugin := range map[string]string{"controllerPlugin": d + "-ctrlplugin", "nodePlugin": d + "-nodeplugin"} {
+					if n, _, _ := unstructured.NestedString(dr.Object, "spec", field, "serviceAccountName"); n != "" {
+						if out.DriverServiceAccounts == nil {
+							out.DriverServiceAccounts = map[string]string{}
+						}
+						out.DriverServiceAccounts[plugin] = n
+					}
+				}
+			}
+		}
+	}
+	for _, d := range []string{"cephfs", "rbd"} {
+		if inUse[d] {
+			out.Drivers = append(out.Drivers, d)
+		}
+	}
+	return out, nil
+}
+
 func clusterOf(u *unstructured.Unstructured) snapshot.Cluster {
 	c := snapshot.Cluster{Namespace: u.GetNamespace(), Name: u.GetName(), UID: string(u.GetUID()), RunLock: u.GetAnnotations()[RunAnnotation], Owner: OwnerOf(u.GetLabels(), u.GetAnnotations())}
 	c.EncryptedSpec = encryptedSpec(u)
+	c.SkipUpgradeChecks, _, _ = unstructured.NestedBool(u.Object, "spec", "skipUpgradeChecks")
+	c.ContinueUpgradeAfterChecksEvenIfNotHealthy, _, _ = unstructured.NestedBool(u.Object, "spec", "continueUpgradeAfterChecksEvenIfNotHealthy")
 	c.Image, _, _ = unstructured.NestedString(u.Object, "spec", "cephVersion", "image")
 	c.SpecRotationPolicy, _, _ = unstructured.NestedString(u.Object, "spec", "security", "cephx", "daemon", "keyRotationPolicy")
 	if g, ok, _ := unstructured.NestedFieldNoCopy(u.Object, "spec", "security", "cephx", "daemon", "keyGeneration"); ok {

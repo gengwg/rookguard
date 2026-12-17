@@ -7,3 +7,8 @@ smoke:
   rbdStorageClass: ceph-rbd
   cephfsStorageClass: cephfs
 maxDuration: 2h
+# The operator's limit is 1Gi in values/operator.yaml; the run raises it with
+# the upgrade, as a rotation on a large cluster needs.
+releases:
+  operator:
+    values: {resources: {limits: {memory: 2Gi}}}

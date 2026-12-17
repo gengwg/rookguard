@@ -126,7 +126,10 @@ SIGTERM, the same command resumes it; the file is written atomically after every
 write stops the run. Common flags: `--kubeconfig`, `--context`, `--namespace`
 (CephCluster, default `rook-ceph`), `--cluster`, `--operator-namespace`, `--json`.
 
-`--config` (all optional):
+`--config` (all optional). A release's `values` go over its deployed values on every upgrade, and
+rookguard's own keys (images, `scaleDownOperator`, the cluster spec it changes) go over them. Use it
+for a change that has to land with the upgrade: the operator's memory use rises during a rotation,
+and an operator restarted by an OOM kill mid-upgrade is the stall described below.
 
 ```yaml
 gates:
@@ -137,8 +140,13 @@ gates:
   maxPGsNotActivePercent: 2
   sustainedFor: 15m
   fsDegradedFor: 10m               # CephFS may be degraded this long (an MDS failover is seconds)
+  csiServiceAccountPrefix: ""      # the rook-ceph chart's csiServiceAccountPrefix, for the CSI gate
 releases:                          # default: found from Helm's annotations
-  operator: {name: rook-ceph, namespace: rook-ceph, postRenderer: [./my-patch.sh]}
+  operator:
+    name: rook-ceph
+    namespace: rook-ceph
+    postRenderer: [./my-patch.sh]
+    values: {resources: {limits: {memory: 2Gi}}}   # set on every upgrade of this release
   cluster:  {name: rook-ceph-cluster, serverSideApply: "false"}
 smoke: {namespace: storage-tests, rbdStorageClass: ceph-rbd, cephfsStorageClass: cephfs}
 maxDuration: 12h
@@ -249,6 +257,24 @@ and CephFS every second; see `test/e2e`):
 - **The toolbox needs a restart** once the admin key rotates (`handle_auth_bad_method`, errno 13).
 - **Rook v1.20.0 creates no CSI `Driver` objects**, so new PVCs stay Pending until they exist; later
   1.20 releases create them.
+- **No Rook 1.20 chart creates the CSI plugins' ServiceAccounts.** ceph-csi-operator runs the
+  plugins as `<prefix>{rbd,cephfs}-{ctrl,node}plugin-sa` (or the names a `Driver` sets). The v1.19
+  chart renders them and their RBAC with the prefix `ceph-csi-`; the v1.20 chart (checked through
+  v1.20.11) renders neither and sets the prefix to `""`, so the upgrade deletes the old ones and the
+  new plugin pods are refused at admission. Existing mounts keep working, but no volume provisions or
+  mounts on a new node. Preflight therefore refuses a 1.20 target (`CSIServiceAccountsMissing`)
+  until the ServiceAccounts exist, outside the operator's own release, for every driver a
+  StorageClass uses; `test/e2e/csi-rbac.yaml` is an example. It checks that the accounts exist, not
+  their RBAC, and discounts only those of a Helm-owned operator release (not one Flux or Argo CD
+  manages, which needs `allowGitOpsDrift` anyway). Reading them needs list rights on
+  StorageClasses, ServiceAccounts and `csi.ceph.io` Drivers. Once they exist, the new provisioner waits for the old one's leader lease to expire
+  (137s when measured once) before it binds anything.
+- **The cluster chart renders `cephVersion` twice.** It renders one `cephVersion` from top-level
+  `cephImage` (default a newer Ceph than many clusters run: v20.2.4 in chart v1.20.11) and another
+  from `cephClusterSpec.cephVersion`, as two keys in one map, and the parser keeps one of them. Which
+  one also decides `allowUnsupported` and `imagePullPolicy`. rookguard sets both to the same image.
+- **The operator needs more memory during a rotation.** On larger clusters it was OOM-killed at a
+  1Gi limit mid-rotation; set the operator release's `values` (above) to raise it in the same run.
 - End state on Ceph 19.2.7 with 6.6/6.8 kernels: `HEALTH_WARN` from `AUTH_INSECURE_CLIENT_KEY_TYPE`
   (CSI and rbd-mirror keys stay `aes`; AES256K needs kernel 7.0 on every client node),
   `AUTH_INSECURE_KEYS_ALLOWED`, `AUTH_INSECURE_KEYS_CREATABLE`, and for 2 to 3 hours

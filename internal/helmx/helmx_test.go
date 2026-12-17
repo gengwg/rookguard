@@ -29,3 +29,16 @@ func TestMerge(t *testing.T) {
 		t.Fatal("merge modified its input")
 	}
 }
+
+// Deployed values are the base, the release's configured values go over them,
+// and rookguard's own keys (images, scaleDownOperator) win over both.
+func TestUpgradeValuesPrecedence(t *testing.T) {
+	deployed := map[string]any{"resources": map[string]any{"limits": map[string]any{"memory": "1Gi", "cpu": "500m"}}, "image": map[string]any{"tag": "v1.20.0"}}
+	r := Release{Values: map[string]any{"resources": map[string]any{"limits": map[string]any{"memory": "2Gi"}}, "image": map[string]any{"tag": "v9.9.9"}}}
+	set := map[string]any{"image": map[string]any{"tag": "v1.20.11"}, "scaleDownOperator": true}
+	v := upgradeValues(deployed, r, set)
+	lim := v["resources"].(map[string]any)["limits"].(map[string]any)
+	if lim["memory"] != "2Gi" || lim["cpu"] != "500m" || v["image"].(map[string]any)["tag"] != "v1.20.11" || v["scaleDownOperator"] != true {
+		t.Fatalf("values = %v", v)
+	}
+}

@@ -104,6 +104,12 @@ func MakePlan(s snapshot.Snapshot, t gate.Target, rel Releases, clusterChartVers
 		}
 		values["cephVersion"] = map[string]any{"image": image}
 		p.ClusterValues = map[string]any{"cephClusterSpec": values}
+		// The chart also renders spec.cephVersion from top-level cephImage
+		// (its default is a newer Ceph), as a second key in the same map; pin
+		// it to the same image so which key the parser keeps cannot matter.
+		if repo, tag, ok := splitImage(image); ok {
+			p.ClusterValues["cephImage"] = map[string]any{"repository": repo, "tag": tag}
+		}
 		// The toolbox is not managed by the operator; keep it on the cluster's Ceph.
 		toolbox := s.ToolboxImage
 		if t.CephImage != "" {
@@ -144,6 +150,7 @@ func releaseFor(override *helmx.Release, owner snapshot.Owner, chart string) hel
 		r.Repo = override.Repo
 		r.ServerSideApply = override.ServerSideApply
 		r.PostRenderer = override.PostRenderer
+		r.Values = override.Values
 	}
 	if chart == "rook-ceph-cluster" && r.ServerSideApply == "" {
 		// Rook 1.20's CephCluster and CephObjectStore schemas reject or fight
@@ -166,15 +173,15 @@ func (p Plan) Describe() string {
 	for _, s := range p.Steps {
 		switch s {
 		case StepHoldOperator:
-			fmt.Fprintf(&b, "%d. Hold the operator at 0 and upgrade its chart %s/%s to %s (CRDs and RBAC first; nothing reconciles)%s.\n", n, p.OperatorRelease.Namespace, p.OperatorRelease.Name, p.Target.RookVersion, postRendered(p.OperatorRelease))
+			fmt.Fprintf(&b, "%d. Hold the operator at 0 and upgrade its chart %s/%s to %s (CRDs and RBAC first; nothing reconciles)%s.\n", n, p.OperatorRelease.Namespace, p.OperatorRelease.Name, p.Target.RookVersion, postRendered(p.OperatorRelease)+releaseValues(p.OperatorRelease))
 		case StepApplyCluster:
 			if p.ClusterMode == "helm" {
-				fmt.Fprintf(&b, "%d. Upgrade the cluster chart %s/%s (chart %s)%s with: %s\n", n, p.ClusterRelease.Namespace, p.ClusterRelease.Name, or(p.ClusterChartVersion, "unchanged"), postRendered(p.ClusterRelease), compact(p.ClusterValues))
+				fmt.Fprintf(&b, "%d. Upgrade the cluster chart %s/%s (chart %s)%s with: %s\n", n, p.ClusterRelease.Namespace, p.ClusterRelease.Name, or(p.ClusterChartVersion, "unchanged"), postRendered(p.ClusterRelease)+releaseValues(p.ClusterRelease), compact(p.ClusterValues))
 			} else {
 				fmt.Fprintf(&b, "%d. Patch the CephCluster spec: %s\n", n, compact(p.ClusterSpec))
 			}
 		case StepStartOperator:
-			fmt.Fprintf(&b, "%d. Start the operator on %s%s; it upgrades and rotates in one restart pass. No rollback after this step.\n", n, p.Target.RookVersion, postRendered(p.OperatorRelease))
+			fmt.Fprintf(&b, "%d. Start the operator on %s%s; it upgrades and rotates in one restart pass. No rollback after this step.\n", n, p.Target.RookVersion, postRendered(p.OperatorRelease)+releaseValues(p.OperatorRelease))
 		case StepWatch:
 			fmt.Fprintf(&b, "%d. Watch the rolling restart; pause the operator if the breaker trips.\n", n)
 		case StepVerify:
@@ -194,6 +201,24 @@ func postRendered(r *helmx.Release) string {
 		return ""
 	}
 	return ", through the post-renderer " + strings.Join(r.PostRenderer, " ")
+}
+
+func releaseValues(r *helmx.Release) string {
+	if r == nil || len(r.Values) == 0 {
+		return ""
+	}
+	return ", with " + compact(r.Values)
+}
+
+// splitImage splits an image reference at its last colon after the last
+// slash, so the chart's "repository:tag" renders it back unchanged, a digest
+// ("repo@sha256:hex") included.
+func splitImage(image string) (repo, tag string, ok bool) {
+	i := strings.LastIndex(image, ":")
+	if i <= strings.LastIndex(image, "/") {
+		return "", "", false
+	}
+	return image[:i], image[i+1:], true
 }
 
 // GitOpsChange renders the change to make in git when a GitOps controller owns the cluster.

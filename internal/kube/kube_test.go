@@ -1,6 +1,10 @@
 package kube
 
-import "testing"
+import (
+	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
 
 func TestOwnerOf(t *testing.T) {
 	cases := []struct {
@@ -18,5 +22,15 @@ func TestOwnerOf(t *testing.T) {
 		if got := OwnerOf(c.labels, c.ann).Kind; got != c.want {
 			t.Errorf("OwnerOf(%v, %v) = %q, want %q", c.labels, c.ann, got, c.want)
 		}
+	}
+}
+
+func TestClusterOfUpgradeChecks(t *testing.T) {
+	u := &unstructured.Unstructured{Object: map[string]any{
+		"spec": map[string]any{"skipUpgradeChecks": true, "continueUpgradeAfterChecksEvenIfNotHealthy": true},
+	}}
+	c := clusterOf(u)
+	if !c.SkipUpgradeChecks || !c.ContinueUpgradeAfterChecksEvenIfNotHealthy {
+		t.Errorf("got %+v", c)
 	}
 }

@@ -52,6 +52,10 @@ type Cluster struct {
 	RunLock string `json:"runLock,omitempty"`
 	// EncryptedSpec is true when the spec asks for encrypted OSDs.
 	EncryptedSpec bool `json:"encryptedSpec,omitempty"`
+	// SkipUpgradeChecks and ContinueUpgradeAfterChecksEvenIfNotHealthy let
+	// Rook upgrade daemons past its own health checks.
+	SkipUpgradeChecks                          bool `json:"skipUpgradeChecks,omitempty"`
+	ContinueUpgradeAfterChecksEvenIfNotHealthy bool `json:"continueUpgradeAfterChecksEvenIfNotHealthy,omitempty"`
 }
 
 // Operator is the Rook operator Deployment.
@@ -77,6 +81,20 @@ type Node struct {
 	Unschedulable bool   `json:"unschedulable,omitempty"`
 }
 
+// CSI is what the CSI drivers of Rook 1.20 and later need from the cluster.
+// From 1.20 ceph-csi-operator runs the plugins under ServiceAccounts that
+// neither the operator nor the rook-ceph chart creates.
+type CSI struct {
+	// Drivers are the driver types ("rbd", "cephfs") that a StorageClass
+	// provisions with through this operator.
+	Drivers []string `json:"drivers,omitempty"`
+	// ServiceAccounts are the ServiceAccounts in the operator namespace.
+	ServiceAccounts []string `json:"serviceAccounts,omitempty"`
+	// DriverServiceAccounts are names Driver objects set explicitly, keyed by
+	// plugin ("rbd-ctrlplugin", "cephfs-nodeplugin").
+	DriverServiceAccounts map[string]string `json:"driverServiceAccounts,omitempty"`
+}
+
 // Snapshot is the cluster as read at Time.
 type Snapshot struct {
 	Time     time.Time    `json:"time"`
@@ -93,4 +111,5 @@ type Snapshot struct {
 	// ToolboxImage is the toolbox Deployment's image; empty without a toolbox.
 	ToolboxImage string `json:"toolboxImage,omitempty"`
 	ToolboxOwner Owner  `json:"toolboxOwner"`
+	CSI          CSI    `json:"csi"`
 }

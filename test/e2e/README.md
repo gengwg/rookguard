@@ -15,8 +15,10 @@ minikube start -p rookguard-e2e --driver=qemu2 --extra-disks=3 --disk-size=40g \
 make e2e-setup
 ```
 
-`setup.sh` also applies `csi-drivers.yaml` (Rook v1.20.0 creates no CSI `Driver` objects) and puts the
-`.mgr` pool on an OSD failure domain (one host).
+`setup.sh` also applies `csi-rbac.yaml` and `csi-drivers.yaml` on a v1.20.0 start (Rook v1.20.0
+creates no CSI `Driver` objects, and no 1.20 chart creates the plugin ServiceAccounts) and puts the
+`.mgr` pool on an OSD failure domain (one host). On a 1.19 start, `run.sh` first checks that
+preflight refuses the 1.20 target without the ServiceAccounts, then applies `csi-rbac.yaml`.
 
 ## Runs
 

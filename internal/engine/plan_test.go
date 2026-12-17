@@ -107,3 +107,56 @@ func TestDescribeShowsPostRendererAndSmoke(t *testing.T) {
 		t.Fatal(p.Describe())
 	}
 }
+
+// The cluster chart renders spec.cephVersion from top-level cephImage (default
+// a newer Ceph) as well as from cephClusterSpec.cephVersion, as two keys in one
+// map. Both must name the target, so the YAML parser's choice cannot matter.
+func TestPlanPinsTopLevelCephImage(t *testing.T) {
+	cases := map[string][2]string{
+		"quay.io/ceph/ceph:v19.2.7":                   {"quay.io/ceph/ceph", "v19.2.7"},
+		"registry.example.com:5000/ceph/ceph:v19.2.7": {"registry.example.com:5000/ceph/ceph", "v19.2.7"},
+		"quay.io/ceph/ceph@sha256:0123456789abcdef":   {"quay.io/ceph/ceph@sha256", "0123456789abcdef"},
+	}
+	for image, want := range cases {
+		s := planSnapshot()
+		p, err := MakePlan(s, gate.Target{RookVersion: "v1.20.11", CephImage: image, RotateDaemonKeys: true}, Releases{}, "v1.20.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ci, ok := p.ClusterValues["cephImage"].(map[string]any)
+		if !ok || ci["repository"] != want[0] || ci["tag"] != want[1] {
+			t.Errorf("%s: cephImage = %v, want %v", image, p.ClusterValues["cephImage"], want)
+		}
+		if got := ci["repository"].(string) + ":" + ci["tag"].(string); got != image {
+			t.Errorf("%s: the chart would render %s", image, got)
+		}
+	}
+	// Unchanged Ceph is pinned too: a newer chart's default must not move it.
+	p, err := MakePlan(planSnapshot(), gate.Target{RookVersion: "v1.20.11"}, Releases{}, "v1.20.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ci := p.ClusterValues["cephImage"].(map[string]any); ci["tag"] != "v19.2.3" {
+		t.Fatalf("cephImage = %v", ci)
+	}
+}
+
+// Values set on a release in the config (for example the operator's memory)
+// travel with every upgrade of that release and show in the plan.
+func TestPlanCarriesReleaseValues(t *testing.T) {
+	op := &helmx.Release{Values: map[string]any{"resources": map[string]any{"limits": map[string]any{"memory": "2Gi"}}}}
+	p, err := MakePlan(planSnapshot(), gate.Target{RookVersion: "v1.20.11", RotateDaemonKeys: true}, Releases{Operator: op}, "v1.20.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.OperatorRelease.Values["resources"].(map[string]any)["limits"].(map[string]any)["memory"] != "2Gi" {
+		t.Fatalf("operator release = %+v", p.OperatorRelease)
+	}
+	if d := p.Describe(); strings.Count(d, "with resources.limits.memory=2Gi") != 2 {
+		t.Fatal(d)
+	}
+	p.RefreshReleases(Releases{})
+	if p.OperatorRelease.Values != nil {
+		t.Fatal("refresh kept values the configuration no longer sets")
+	}
+}

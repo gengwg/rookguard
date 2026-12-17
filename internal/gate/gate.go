@@ -30,6 +30,10 @@ type Gates struct {
 	// FSDegradedFor is how long a degraded CephFS (FS_DEGRADED, MDS_ALL_DOWN)
 	// may last; an MDS failover degrades it for seconds, a stuck replay for good.
 	FSDegradedFor time.Duration `json:"fsDegradedFor,omitempty"`
+	// CSIServiceAccountPrefix is the rook-ceph chart's csiServiceAccountPrefix
+	// (ceph-csi-operator's CSI_SERVICE_ACCOUNT_PREFIX), which names the CSI
+	// plugin ServiceAccounts on Rook 1.20 and later.
+	CSIServiceAccountPrefix string `json:"csiServiceAccountPrefix,omitempty"`
 }
 
 // Int and Float return pointers for the breaker thresholds.
@@ -133,6 +137,18 @@ func Preflight(s snapshot.Snapshot, t Target, g Gates, o Options) []Finding {
 		add("EncryptedOSDs", "EncryptedOSDs", Reject, "encrypted OSDs (%d running, spec encrypted: %v): daemon key rotation can break their activation (Rook issue 18282); set allowEncryptedOSDs once your Rook version has the fix", s.EncryptedOSDs, s.Cluster.EncryptedSpec)
 	} else {
 		add("EncryptedOSDs", "EncryptedOSDs", Pass, "no encrypted OSDs at risk")
+	}
+	var unsafe []string
+	if s.Cluster.SkipUpgradeChecks {
+		unsafe = append(unsafe, "skipUpgradeChecks")
+	}
+	if s.Cluster.ContinueUpgradeAfterChecksEvenIfNotHealthy {
+		unsafe = append(unsafe, "continueUpgradeAfterChecksEvenIfNotHealthy")
+	}
+	if len(unsafe) > 0 {
+		add("UpgradeChecks", "UnsafeUpgradeChecks", Reject, "the CephCluster sets %s, which lets Rook upgrade daemons past its own health checks; unset it first", strings.Join(unsafe, " and "))
+	} else {
+		add("UpgradeChecks", "UnsafeUpgradeChecks", Pass, "Rook's own upgrade checks are on")
 	}
 	out = append(out, ownerGates(s, t, o)...)
 
@@ -305,10 +321,48 @@ func versionGates(s snapshot.Snapshot, t Target, g Gates) []Finding {
 		}
 	}
 
+	if f, ok := csiGate(s, targetRook, g.CSIServiceAccountPrefix); ok {
+		out = append(out, f)
+	}
+
 	if targetRook == curRook && targetCeph == curCeph && !t.RotateDaemonKeys {
 		add("Target", "NothingToDo", Reject, "cluster is already at Rook %s and Ceph %s, and no key rotation was asked for", curRook, curCeph)
 	}
 	return out
+}
+
+// csiGate checks, for a target of Rook 1.20 or later, that every CSI driver
+// in use has its plugin ServiceAccounts. Without them the plugin pods are
+// refused at admission: existing mounts keep working, but no volume
+// provisions or mounts on a new node, and from a 1.19 start Rook has already
+// removed its own CSI pods.
+func csiGate(s snapshot.Snapshot, targetRook version.V, prefix string) (Finding, bool) {
+	if targetRook.Less(version.V{Major: 1, Minor: 20}) {
+		return Finding{}, false
+	}
+	if len(s.CSI.Drivers) == 0 {
+		return finding("CSIServiceAccounts", "", Pass, "no CSI driver found (no StorageClass, plugin DaemonSet or Driver), so the plugin ServiceAccount check was skipped"), true
+	}
+	have := map[string]bool{}
+	for _, n := range s.CSI.ServiceAccounts {
+		have[n] = true
+	}
+	var missing []string
+	for _, d := range s.CSI.Drivers {
+		for _, plugin := range []string{d + "-ctrlplugin", d + "-nodeplugin"} {
+			n := s.CSI.DriverServiceAccounts[plugin]
+			if n == "" {
+				n = prefix + plugin + "-sa"
+			}
+			if !have[n] {
+				missing = append(missing, n)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		return finding("CSIServiceAccounts", "CSIServiceAccountsMissing", Reject, fmt.Sprintf("Rook %s runs the %s CSI plugins under ServiceAccounts that the Rook 1.20 chart does not create; create %s in %s with their RBAC first, or no volume will provision or mount", targetRook, strings.Join(s.CSI.Drivers, " and "), strings.Join(missing, ", "), s.Operator.Namespace)), true
+	}
+	return finding("CSIServiceAccounts", "", Pass, fmt.Sprintf("CSI plugin ServiceAccounts present for %s", strings.Join(s.CSI.Drivers, ", "))), true
 }
 
 func ownerGates(s snapshot.Snapshot, t Target, o Options) []Finding {
