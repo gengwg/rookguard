@@ -132,3 +132,38 @@ func TestCSIHelmOwnedAccountDoesNotCountWhenOwnerUnknown(t *testing.T) {
 		t.Errorf("service accounts %v, want only the unowned one", got.ServiceAccounts)
 	}
 }
+
+// Rook's built-in CSI (no ceph-csi-operator) names its node plugins csi-rbdplugin and
+// csi-cephfsplugin, and a driver may have no csiDriverNamePrefix at all.
+func TestCSIDriverInUseFromBuiltinPluginAndUnprefixedName(t *testing.T) {
+	kc := fake.NewClientset(
+		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "csi-cephfsplugin", Namespace: "rook-ceph"}},
+		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "rbd.csi.ceph.com-nodeplugin", Namespace: "rook-ceph"}},
+	)
+	dc := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{csiDriverGVR: "DriverList"})
+	c := &Client{Kube: kc, Dyn: dc, T: Target{Namespace: "rook-ceph"}.withDefaults()}
+	got, err := c.csi(context.Background(), snapshot.Owner{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Drivers, []string{"cephfs", "rbd"}) {
+		t.Errorf("drivers %v, want [cephfs rbd]", got.Drivers)
+	}
+}
+
+// A Helm-owned operator does not exclude a Helm-owned account of another release.
+func TestCSIHelmOwnedAccountOfAnotherReleaseCounts(t *testing.T) {
+	other := map[string]string{"meta.helm.sh/release-name": "mine", "meta.helm.sh/release-namespace": "rook-ceph"}
+	kc := fake.NewClientset(&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "rbd-ctrlplugin-sa", Namespace: "rook-ceph", Annotations: other}})
+	dc := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{csiDriverGVR: "DriverList"})
+	c := &Client{Kube: kc, Dyn: dc, T: Target{Namespace: "rook-ceph"}.withDefaults()}
+	got, err := c.csi(context.Background(), snapshot.Owner{Kind: "Helm", Release: "rook-ceph", Namespace: "rook-ceph"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.ServiceAccounts, []string{"rbd-ctrlplugin-sa"}) {
+		t.Errorf("service accounts %v, want the other release's account to count", got.ServiceAccounts)
+	}
+}

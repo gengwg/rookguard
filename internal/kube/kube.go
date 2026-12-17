@@ -221,6 +221,12 @@ func (c *Client) Snapshot(ctx context.Context) (snapshot.Snapshot, error) {
 // not, so the upgrade deletes them.
 var csiDrivers = []string{"rbd", "cephfs"}
 
+// isDriverName reports whether name is the CSI driver name of type d, with or
+// without the csiDriverNamePrefix in front ("rbd.csi.ceph.com", "x.rbd.csi.ceph.com").
+func isDriverName(name, d string) bool {
+	return name == d+".csi.ceph.com" || strings.HasSuffix(name, "."+d+".csi.ceph.com")
+}
+
 func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI, error) {
 	var out snapshot.CSI
 	ns := c.T.OperatorNamespace
@@ -246,7 +252,10 @@ func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI
 	}
 	for _, ds := range dss.Items {
 		for _, d := range csiDrivers {
-			if strings.HasSuffix(ds.Name, "."+d+".csi.ceph.com-nodeplugin") {
+			// ceph-csi-operator names the node plugin <driver>-nodeplugin; Rook's
+			// built-in CSI (ROOK_USE_CSI_OPERATOR=false) creates csi-<d>plugin.
+			if isDriverName(strings.TrimSuffix(ds.Name, "-nodeplugin"), d) && strings.HasSuffix(ds.Name, "-nodeplugin") ||
+				ds.Name == "csi-"+d+"plugin" {
 				inUse[d] = true
 			}
 		}
@@ -274,7 +283,7 @@ func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI
 	if drivers != nil {
 		for _, dr := range drivers.Items {
 			for _, d := range csiDrivers {
-				if !strings.HasSuffix(dr.GetName(), "."+d+".csi.ceph.com") {
+				if !isDriverName(dr.GetName(), d) {
 					continue
 				}
 				inUse[d] = true
