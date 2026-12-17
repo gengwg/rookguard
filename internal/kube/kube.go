@@ -270,7 +270,7 @@ func (c *Client) csi(ctx context.Context, operator snapshot.Owner) (snapshot.CSI
 		// known to be Helm, so the gate fails closed instead of counting an
 		// account the upgrade deletes.
 		if rel := sa.Annotations["meta.helm.sh/release-name"]; rel != "" &&
-			(operator.Kind != "Helm" || (rel == operator.Release && sa.Annotations["meta.helm.sh/release-namespace"] == operator.Namespace)) {
+			(operator.Kind != "Helm" || (rel == operator.Release && (sa.Annotations["meta.helm.sh/release-namespace"] == "" || sa.Annotations["meta.helm.sh/release-namespace"] == operator.Namespace))) {
 			continue
 		}
 		out.ServiceAccounts = append(out.ServiceAccounts, sa.Name)

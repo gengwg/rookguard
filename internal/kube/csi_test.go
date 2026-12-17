@@ -167,3 +167,20 @@ func TestCSIHelmOwnedAccountOfAnotherReleaseCounts(t *testing.T) {
 		t.Errorf("service accounts %v, want the other release's account to count", got.ServiceAccounts)
 	}
 }
+
+// An account that names the operator's release but carries no namespace annotation
+// is still the release's, so it must not count as present.
+func TestCSIOperatorReleaseAccountWithoutNamespaceAnnotationDoesNotCount(t *testing.T) {
+	kc := fake.NewClientset(&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "rbd-ctrlplugin-sa", Namespace: "rook-ceph",
+		Annotations: map[string]string{"meta.helm.sh/release-name": "rook-ceph"}}})
+	dc := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{csiDriverGVR: "DriverList"})
+	c := &Client{Kube: kc, Dyn: dc, T: Target{Namespace: "rook-ceph"}.withDefaults()}
+	got, err := c.csi(context.Background(), snapshot.Owner{Kind: "Helm", Release: "rook-ceph", Namespace: "rook-ceph"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.ServiceAccounts) != 0 {
+		t.Errorf("service accounts %v, want none", got.ServiceAccounts)
+	}
+}
