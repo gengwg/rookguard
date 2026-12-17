@@ -126,7 +126,7 @@ SIGTERM, the same command resumes it; the file is written atomically after every
 write stops the run. Common flags: `--kubeconfig`, `--context`, `--namespace`
 (CephCluster, default `rook-ceph`), `--cluster`, `--operator-namespace`, `--json`.
 
-`--config` (all optional). A release's `values` go over its deployed values on every upgrade, and
+`--config` (all optional). A release's `values` go over its deployed values on every upgrade of that release (the operator's only on a Rook version change), and
 rookguard's own keys (images, `scaleDownOperator`, the cluster spec it changes) go over them. Use it
 for a change that has to land with the upgrade: the operator's memory use rises during a rotation,
 and an operator restarted by an OOM kill mid-upgrade is the stall described below.
@@ -146,7 +146,7 @@ releases:                          # default: found from Helm's annotations
     name: rook-ceph
     namespace: rook-ceph
     postRenderer: [./my-patch.sh]
-    values: {resources: {limits: {memory: 2Gi}}}   # set on every upgrade of this release
+    values: {resources: {limits: {memory: 2Gi}}}   # set on every upgrade of this release; the operator's only on a Rook version change
   cluster:  {name: rook-ceph-cluster, serverSideApply: "false"}
 smoke: {namespace: storage-tests, rbdStorageClass: ceph-rbd, cephfsStorageClass: cephfs}
 maxDuration: 12h
@@ -264,17 +264,18 @@ and CephFS every second; see `test/e2e`):
   new plugin pods are refused at admission. Existing mounts keep working, but no volume provisions or
   mounts on a new node. Preflight therefore refuses a 1.20 target (`CSIServiceAccountsMissing`)
   until the ServiceAccounts exist, outside the operator's own release, for every driver a
-  StorageClass uses; `test/e2e/csi-rbac.yaml` is an example. It checks that the accounts exist, not
+  StorageClass, node plugin DaemonSet or Driver object shows in use (`rbd` and `cephfs`; the NFS and
+  NVMe-oF CSI drivers are not checked); `test/e2e/csi-rbac.yaml` is an example. It checks that the accounts exist, not
   their RBAC, and discounts only those of a Helm-owned operator release (not one Flux or Argo CD
   manages, which needs `allowGitOpsDrift` anyway). Reading them needs list rights on
-  StorageClasses, ServiceAccounts and `csi.ceph.io` Drivers. Once they exist, the new provisioner waits for the old one's leader lease to expire
+  StorageClasses, DaemonSets, ServiceAccounts and `csi.ceph.io` Drivers. Once they exist, the new provisioner waits for the old one's leader lease to expire
   (137s when measured once) before it binds anything.
 - **The cluster chart renders `cephVersion` twice.** It renders one `cephVersion` from top-level
   `cephImage` (default a newer Ceph than many clusters run: v20.2.4 in chart v1.20.11) and another
   from `cephClusterSpec.cephVersion`, as two keys in one map, and the parser keeps one of them. Which
   one also decides `allowUnsupported` and `imagePullPolicy`. rookguard sets both to the same image.
 - **The operator needs more memory during a rotation.** On larger clusters it was OOM-killed at a
-  1Gi limit mid-rotation; set the operator release's `values` (above) to raise it in the same run.
+  1Gi limit mid-rotation; set the operator release's `values` (above) to raise it in the same run; it applies when the run changes the Rook version.
 - End state on Ceph 19.2.7 with 6.6/6.8 kernels: `HEALTH_WARN` from `AUTH_INSECURE_CLIENT_KEY_TYPE`
   (CSI and rbd-mirror keys stay `aes`; AES256K needs kernel 7.0 on every client node),
   `AUTH_INSECURE_KEYS_ALLOWED`, `AUTH_INSECURE_KEYS_CREATABLE`, and for 2 to 3 hours
