@@ -202,7 +202,7 @@ func daemonsPending(ds []snapshot.Daemon, t Target) []string {
 	check := func(product string, want version.V, label func(snapshot.Daemon) string) {
 		var behind []string
 		for _, d := range ds {
-			if got, err := version.Parse(label(d)); err != nil || got != want {
+			if got, err := version.Parse(label(d)); err != nil || got != want || d.OldPods {
 				behind = append(behind, d.Name)
 			}
 		}

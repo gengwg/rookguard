@@ -87,6 +87,8 @@ type Daemon struct {
 	Name        string `json:"name"`
 	RookVersion string `json:"rookVersion,omitempty"`
 	CephVersion string `json:"cephVersion,omitempty"`
+	// OldPods is true while pods from before the last update may still run.
+	OldPods bool `json:"oldPods,omitempty"`
 }
 
 // CSI is what the CSI drivers of Rook 1.20 and later need from the cluster.

@@ -265,6 +265,11 @@ func TestDoneNeedsEveryDaemonOnTheTarget(t *testing.T) {
 			d[0].CephVersion = ""
 			return d
 		}, "1 of 4 daemons not on Ceph 19.2.7: rook-ceph-mon-a"},
+		"old pods still serving": {cephOnly, func() []snapshot.Daemon {
+			d := daemons("v1.20.0", "19.2.7-0")
+			d[1].OldPods = true
+			return d
+		}, "1 of 4 daemons not on Ceph 19.2.7: rook-ceph-mgr-a"},
 		"none found": {cephOnly, func() []snapshot.Daemon { return nil }, "no Ceph daemon Deployments found"},
 	}
 	for name, tc := range cases {
