@@ -86,6 +86,11 @@ type State struct {
 	ToolboxRestarts int            `json:"toolboxRestarts,omitempty"`
 	// Muted lists health checks rookguard muted to unstick Rook; removed at the end.
 	Muted []string `json:"muted,omitempty"`
+	// ApplyError is a failed cluster change the run went on from, because the
+	// running operator already had it.
+	ApplyError string `json:"applyError,omitempty"`
+	// ToolboxPending is true while the watch still has to move the toolbox.
+	ToolboxPending bool `json:"toolboxPending,omitempty"`
 	// Locked is true while this run holds rookguard's lock.
 	Locked bool `json:"locked,omitempty"`
 }
@@ -248,6 +253,9 @@ func (e *Engine) Step(ctx context.Context, t gate.Target, st *State, c Control) 
 		st.Step, st.Message = StepWatch, "the new operator is already running on "+st.Plan.Target.RookVersion+"; watching, the breaker applies"
 		return nil
 	}
+	if e.underWay(st, s, nil) {
+		return nil
+	}
 	if why := e.preconditionLost(st, s); why != "" {
 		return e.hold(ctx, st, "cannot continue "+st.Step+": "+why)
 	}
@@ -323,6 +331,28 @@ func (e *Engine) preconditionLost(st *State, s snapshot.Snapshot) string {
 		}
 	}
 	return ""
+}
+
+// underWay moves a run that keeps Rook's version on to the watch once the
+// CephCluster has changed, and reports whether it did. Such a run never holds
+// the operator, so Rook acts on the change at once, and undoing it would
+// downgrade Ceph in the middle of an upgrade. cause is the failure that led
+// here; without one, an earlier attempt was interrupted before it was recorded.
+func (e *Engine) underWay(st *State, s snapshot.Snapshot, cause error) bool {
+	p := st.Plan
+	if p.OperatorChange || (s.Cluster.Image == p.From["ceph"] && fmt.Sprint(s.Cluster.SpecKeyGeneration) == p.From["keyGeneration"]) {
+		return false
+	}
+	now := e.now()
+	st.Step, st.ClockFrom = StepWatch, &now // the time lost does not count toward MaxDuration
+	st.ToolboxPending = true
+	st.Message = "the CephCluster has changed and the running operator acts on it; watching (no rollback from here)"
+	if cause != nil {
+		st.ApplyError = cause.Error()
+		st.Message += ": " + st.ApplyError
+		e.log().Warn("the cluster change failed, but the running operator already has it; watching", "run", st.RunID, "err", cause)
+	}
+	return true
 }
 
 func (e *Engine) timedOut(st *State) bool {
@@ -475,24 +505,11 @@ func (e *Engine) applyCluster(ctx context.Context, st *State, before snapshot.Sn
 		if _, err := e.H.Upgrade(ctx, *p.ClusterRelease, p.ClusterChartVersion, p.ClusterValues); err != nil {
 			return e.stepFailed(ctx, st, "ApplyFailed", err)
 		}
-		// A toolbox deployed outside the cluster chart (Rook's example
-		// manifest) is not moved by it.
-		if p.Target.CephImage != "" && before.ToolboxImage != "" && before.ToolboxOwner.Release != p.ClusterRelease.Name {
-			if err := e.K.SetToolboxImage(ctx, p.Target.CephImage); err != nil {
-				return e.stepFailed(ctx, st, "ApplyFailed", err)
-			}
-		}
-	} else {
-		if err := e.K.PatchCephCluster(ctx, p.ClusterSpec); err != nil {
-			return e.stepFailed(ctx, st, "ApplyFailed", err)
-		}
-		// Outside Helm nothing else moves the toolbox to the new Ceph, and an
-		// old client cannot authenticate once the admin key is AES256K.
-		if p.Target.CephImage != "" {
-			if err := e.K.SetToolboxImage(ctx, p.Target.CephImage); err != nil {
-				return e.stepFailed(ctx, st, "ApplyFailed", err)
-			}
-		}
+	} else if err := e.K.PatchCephCluster(ctx, p.ClusterSpec); err != nil {
+		return e.stepFailed(ctx, st, "ApplyFailed", err)
+	}
+	if err := e.moveToolbox(ctx, p, before); err != nil {
+		return e.stepFailed(ctx, st, "ApplyFailed", err)
 	}
 	s, err := e.K.Snapshot(ctx)
 	if err != nil {
@@ -510,6 +527,19 @@ func (e *Engine) applyCluster(ctx context.Context, st *State, before snapshot.Sn
 		st.Step, st.Message = StepWatch, "CephCluster updated; the operator is reconciling"
 	}
 	return nil
+}
+
+// moveToolbox puts the toolbox on the target Ceph when the cluster chart does
+// not: nothing else moves it, and an old client cannot authenticate once the
+// admin key is AES256K.
+func (e *Engine) moveToolbox(ctx context.Context, p *Plan, s snapshot.Snapshot) error {
+	if p.Target.CephImage == "" {
+		return nil
+	}
+	if p.ClusterMode == "helm" && (s.ToolboxImage == "" || s.ToolboxOwner.Release == p.ClusterRelease.Name) {
+		return nil
+	}
+	return e.K.SetToolboxImage(ctx, p.Target.CephImage)
 }
 
 // startOperator is the point of no return. Whatever happens once the new
@@ -547,10 +577,21 @@ func (e *Engine) startOperator(ctx context.Context, st *State) error {
 }
 
 // rollback undoes the cluster change and then the operator hold. It is only
-// called before the new operator runs. The old operator must not run unless
-// the cluster change is undone: it would rotate to the old key type. It runs
-// on its own context, so a cancelled caller does not leave it half done.
+// called before the new operator runs, and goes on to the watch instead when
+// the operator was never held and already has the change. The old operator
+// must not run unless the cluster change is undone: it would rotate to the old
+// key type. It runs on its own context, so a cancelled caller does not leave
+// it half done.
 func (e *Engine) rollback(ctx context.Context, st *State, reason string, cause error) error {
+	if !st.Plan.OperatorChange {
+		s, err := e.K.Snapshot(ctx)
+		if err != nil {
+			return err // retry: whether the operator has the change is unknown
+		}
+		if e.underWay(st, s, cause) {
+			return nil
+		}
+	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Minute)
 	defer cancel()
 	p := st.Plan
@@ -727,6 +768,17 @@ func (e *Engine) watch(ctx context.Context, st *State, c Control) error {
 		return e.hold(ctx, st, "breaker tripped "+reason)
 	}
 
+	// After the pause and the breaker, so that a toolbox that cannot be
+	// changed never keeps the upgrade unwatched.
+	var toolbox string
+	if st.ToolboxPending {
+		if err := e.moveToolbox(ctx, st.Plan, s); err != nil {
+			toolbox = "; cannot move the toolbox to the new Ceph, retrying: " + err.Error()
+		} else {
+			st.ToolboxPending = false
+		}
+	}
+
 	st.Pending = gate.Done(s, st.Plan.Target)
 	if len(st.Pending) == 0 {
 		st.Step, st.Message = StepVerify, "target reached; running the volume smoke test"
@@ -735,10 +787,10 @@ func (e *Engine) watch(ctx context.Context, st *State, c Control) error {
 	st.Phase = PhaseRunning
 	if pr == (gate.Progress{}) {
 		// Nothing left to count, or nothing readable: say what is missing.
-		st.Message = "waiting: " + strings.Join(st.Pending, "; ")
+		st.Message = "waiting: " + strings.Join(st.Pending, "; ") + toolbox
 		return nil
 	}
-	st.Message = fmt.Sprintf("in progress: %d service keys on the old type, %d OSDs down, %d PGs not clean", pr.ServiceKeysLeft, pr.OSDsDown, pr.PGsNotClean)
+	st.Message = fmt.Sprintf("in progress: %d service keys on the old type, %d OSDs down, %d PGs not clean", pr.ServiceKeysLeft, pr.OSDsDown, pr.PGsNotClean) + toolbox
 	return nil
 }
 
@@ -776,6 +828,12 @@ func (e *Engine) verify(ctx context.Context, st *State) error {
 	}
 	if st.Plan.Target.RotateDaemonKeys {
 		msg += fmt.Sprintf(", daemon keys at generation %d", st.Plan.Target.KeyGeneration)
+	}
+	if st.ApplyError != "" {
+		msg += "; the cluster change had reported an error, check it: " + st.ApplyError
+	}
+	if st.ToolboxPending {
+		msg += "; the toolbox is still on the old Ceph image"
 	}
 	e.finish(ctx, st, PhaseSucceeded, "", msg, false)
 	return nil
