@@ -502,6 +502,13 @@ func imageIs(image, ver string) bool {
 	return err1 == nil && err2 == nil && got == want
 }
 
+// sameVersion compares tags only: a mirror serves the same version under another name.
+func sameVersion(a, b string) bool {
+	va, err1 := version.FromImage(a)
+	vb, err2 := version.FromImage(b)
+	return err1 == nil && err2 == nil && va == vb
+}
+
 func (e *Engine) applyCluster(ctx context.Context, st *State, before snapshot.Snapshot) error {
 	p := st.Plan
 	if p.ClusterMode == "helm" {
@@ -778,7 +785,7 @@ func (e *Engine) watch(ctx context.Context, st *State, c Control) error {
 		// Whoever owns it: the chart upgrade that should have moved the chart's
 		// own toolbox may be the one that failed.
 		var err error
-		if image := st.Plan.Target.CephImage; image != "" {
+		if image := st.Plan.Target.CephImage; image != "" && !sameVersion(s.ToolboxImage, image) {
 			err = e.K.SetToolboxImage(ctx, image)
 		}
 		if err != nil {

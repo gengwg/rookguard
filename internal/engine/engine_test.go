@@ -906,6 +906,22 @@ func TestWatchMovesTheChartsToolboxAfterAFailedApply(t *testing.T) {
 	}
 }
 
+// A post-renderer can point the chart's images at a mirror; a toolbox already
+// on the target Ceph stays on the image the chart gave it.
+func TestWatchKeepsAMirroredToolbox(t *testing.T) {
+	e, c, _ := setup(t)
+	mirror := "registry.example.com/ceph/ceph:v19.2.5"
+	st := State{RunID: "run-1"}
+	step := func() { _ = e.Step(context.Background(), cephOnly, &st, Control{}) }
+	step()
+	c.s.Cluster.Image, c.s.ToolboxImage, c.s.ToolboxOwner = mirror, mirror, c.s.Cluster.Owner
+	step()
+	step()
+	if st.Step != StepWatch || c.s.ToolboxImage != mirror || st.ToolboxPending {
+		t.Fatalf("%s, toolbox %s, pending %v", st.Step, c.s.ToolboxImage, st.ToolboxPending)
+	}
+}
+
 func TestFailedApplyUnderARunningOperator(t *testing.T) {
 	for name, changed := range map[string]bool{"CephCluster changed": true, "CephCluster untouched": false} {
 		t.Run(name, func(t *testing.T) {
