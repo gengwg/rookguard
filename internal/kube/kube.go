@@ -199,6 +199,10 @@ func (c *Client) Snapshot(ctx context.Context) (snapshot.Snapshot, error) {
 		s.DoNotReconcile = append(s.DoNotReconcile, d.Name)
 	}
 
+	if s.Daemons, err = c.daemons(ctx); err != nil {
+		return s, err
+	}
+
 	if s.CSI, err = c.csi(ctx, s.Operator.Owner); err != nil {
 		return s, err
 	}
@@ -212,6 +216,32 @@ func (c *Client) Snapshot(ctx context.Context) (snapshot.Snapshot, error) {
 		s.Ceph = &st
 	}
 	return s, nil
+}
+
+// daemons reads the Ceph daemon Deployments: the versions on them and whether
+// pods from before the last update may still run, which is how Rook's upgrade
+// guide tells a finished upgrade. Readiness is left to the health checks, so a
+// pod that was stuck before the run does not hold it. Rook gives the crash
+// collectors, the exporters and the COSI driver no ceph_daemon_type, and one
+// that it does not update must not hold the run either.
+func (c *Client) daemons(ctx context.Context) ([]snapshot.Daemon, error) {
+	deps, err := c.Kube.AppsV1().Deployments(c.T.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: "rook_cluster=" + c.T.Namespace + ",ceph_daemon_type"})
+	if err != nil {
+		return nil, fmt.Errorf("list Ceph daemon Deployments: %w", err)
+	}
+	var out []snapshot.Daemon
+	for _, d := range deps.Items {
+		want, st := int32(1), d.Status
+		if d.Spec.Replicas != nil {
+			want = *d.Spec.Replicas
+		}
+		out = append(out, snapshot.Daemon{
+			Name: d.Name, RookVersion: d.Labels["rook-version"], CephVersion: d.Labels["ceph-version"],
+			OldPods: st.ObservedGeneration < d.Generation || st.UpdatedReplicas != want || st.Replicas != st.UpdatedReplicas,
+		})
+	}
+	return out, nil
 }
 
 // csi reads which CSI drivers of this operator are in use, the

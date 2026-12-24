@@ -183,6 +183,14 @@ func healthyStatus(t *testing.T) *ceph.Status {
 	return &s
 }
 
+func daemons(rook, ceph string) []snapshot.Daemon {
+	return []snapshot.Daemon{
+		{Name: "rook-ceph-mon-a", RookVersion: rook, CephVersion: ceph},
+		{Name: "rook-ceph-osd-0", RookVersion: rook, CephVersion: ceph},
+		{Name: "rook-ceph-osd-1", RookVersion: rook, CephVersion: ceph},
+	}
+}
+
 func setup(t *testing.T) (*Engine, *fakeCluster, *fakeCharts) {
 	c := &fakeCluster{s: snapshot.Snapshot{
 		Ceph: healthyStatus(t),
@@ -196,6 +204,7 @@ func setup(t *testing.T) (*Engine, *fakeCluster, *fakeCharts) {
 			Image: "docker.io/rook/ceph:v1.20.0", Replicas: 1, ReadyReplicas: 1,
 			Owner: snapshot.Owner{Kind: "Helm", Release: "rook-ceph", Namespace: "rook-ceph"},
 		},
+		Daemons: daemons("v1.20.0", "19.2.3-0"),
 	}}
 	h := &fakeCharts{c: c, revisions: map[string]int{"rook-ceph": 1, "rook-ceph-cluster": 1}, upgradeErr: map[string]error{}, rollbackErr: map[string]error{}}
 	return &Engine{K: c, H: h}, c, h
@@ -387,6 +396,7 @@ func TestWatchDoneThenVerify(t *testing.T) {
 		"mon": {KeyGeneration: 2}, "admin": {KeyGeneration: 2},
 		"mgr": {KeyGeneration: 2, KeyType: "aes256k"}, "osd": {KeyGeneration: 2, KeyType: "aes256k"},
 	}
+	c.s.Daemons = daemons("v1.20.10", "19.2.7-0")
 	_ = e.Step(context.Background(), fleetTarget, st, Control{})
 	if st.Step != StepVerify {
 		t.Fatalf("not verifying: %s pending %v", st.Step, st.Pending)
@@ -394,6 +404,42 @@ func TestWatchDoneThenVerify(t *testing.T) {
 	_ = e.Step(context.Background(), fleetTarget, st, Control{})
 	if st.Phase != PhaseSucceeded {
 		t.Fatalf("not succeeded: %s %s", st.Phase, st.Message)
+	}
+}
+
+// Without a key rotation only the daemons show whether Rook finished: it
+// reports the new version and Ready although it skipped a cordoned node's OSD.
+func TestRunWithoutRotationWaitsForASkippedOSD(t *testing.T) {
+	e, c, _ := setup(t)
+	ok, err := os.ReadFile("../ceph/testdata/muted.json") // HEALTH_OK, clean
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean, _ := ceph.Parse(ok)
+	c.s.Ceph = &clean
+	tg := gate.Target{CephImage: "quay.io/ceph/ceph:v19.2.5"}
+	st := State{RunID: "run-1"}
+	step := func() {
+		t.Helper()
+		if err := e.Step(context.Background(), tg, &st, Control{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step() // start
+	step() // the CephCluster changes under the running operator
+	c.s.Cluster.RunningVersion = "19.2.5-0"
+	c.s.Daemons = daemons("v1.20.0", "19.2.5-0")
+	c.s.Daemons[2].CephVersion = "19.2.3-0"
+	step()
+	if st.Step != StepWatch || !strings.Contains(st.Message, "rook-ceph-osd-1") {
+		t.Fatalf("with an OSD left on the old Ceph: %s %s: %s", st.Phase, st.Step, st.Message)
+	}
+
+	c.s.Daemons[2].CephVersion = "19.2.5-0" // the node is back and Rook moved it
+	step()
+	step()
+	if st.Phase != PhaseSucceeded {
+		t.Fatalf("not finished: %s %s: %s", st.Phase, st.Step, st.Message)
 	}
 }
 
@@ -426,6 +472,7 @@ func TestUnsticksRookAndUnmutesAtTheEnd(t *testing.T) {
 		"mon": {KeyGeneration: 2}, "admin": {KeyGeneration: 2},
 		"mgr": {KeyGeneration: 2, KeyType: "aes256k"}, "osd": {KeyGeneration: 2, KeyType: "aes256k"},
 	}
+	c.s.Daemons = daemons("v1.20.10", "19.2.7-0")
 	_ = e.Step(context.Background(), fleetTarget, st, Control{})
 	saved := *st
 	_ = e.Step(context.Background(), fleetTarget, st, Control{})
@@ -607,6 +654,7 @@ func TestSucceededReleasesLock(t *testing.T) {
 		"mon": {KeyGeneration: 2}, "admin": {KeyGeneration: 2},
 		"mgr": {KeyGeneration: 2, KeyType: "aes256k"}, "osd": {KeyGeneration: 2, KeyType: "aes256k"},
 	}
+	c.s.Daemons = daemons("v1.20.10", "19.2.7-0")
 	_ = e.Step(context.Background(), fleetTarget, st, Control{})
 	_ = e.Step(context.Background(), fleetTarget, st, Control{})
 	if st.Phase != PhaseSucceeded || st.Locked || c.s.Cluster.RunLock != "" {

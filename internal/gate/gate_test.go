@@ -231,6 +231,64 @@ func TestBreakerDefaultsTolerateABatch(t *testing.T) {
 	}
 }
 
+// daemons is a small cluster's daemon Deployments, all on one version.
+func daemons(rook, ceph string) []snapshot.Daemon {
+	var out []snapshot.Daemon
+	for _, n := range []string{"mon-a", "mgr-a", "osd-0", "osd-1"} {
+		out = append(out, snapshot.Daemon{Name: "rook-ceph-" + n, RookVersion: rook, CephVersion: ceph})
+	}
+	return out
+}
+
+// Rook writes the CephCluster's version before it restarts anything, and
+// skips the OSDs of a cordoned node without an error, so a run that does not
+// rotate keys must look at the daemons themselves.
+func TestDoneNeedsEveryDaemonOnTheTarget(t *testing.T) {
+	cephOnly := Target{CephImage: "quay.io/ceph/ceph:v19.2.7"}
+	rookOnly := Target{RookVersion: "v1.20.10"}
+	cases := map[string]struct {
+		target  Target
+		daemons func() []snapshot.Daemon
+		want    string // "" means done
+	}{
+		"ceph: all moved": {cephOnly, func() []snapshot.Daemon { return daemons("v1.20.0", "19.2.7-0") }, ""},
+		"rook: all moved": {rookOnly, func() []snapshot.Daemon { return daemons("v1.20.10", "19.2.3-0") }, ""},
+		"ceph: skipped OSD": {cephOnly, func() []snapshot.Daemon {
+			d := daemons("v1.20.0", "19.2.7-0")
+			d[3].CephVersion = "19.2.3-0"
+			return d
+		}, "1 of 4 daemons not on Ceph 19.2.7: rook-ceph-osd-1"},
+		"rook: nothing moved yet": {rookOnly, func() []snapshot.Daemon { return daemons("v1.20.0", "19.2.7-0") },
+			"4 of 4 daemons not on Rook 1.20.10: rook-ceph-mon-a, rook-ceph-mgr-a, rook-ceph-osd-0 and 1 more"},
+		"no version label": {cephOnly, func() []snapshot.Daemon {
+			d := daemons("v1.20.0", "19.2.7-0")
+			d[0].CephVersion = ""
+			return d
+		}, "1 of 4 daemons not on Ceph 19.2.7: rook-ceph-mon-a"},
+		"old pods still serving": {cephOnly, func() []snapshot.Daemon {
+			d := daemons("v1.20.0", "19.2.7-0")
+			d[1].OldPods = true
+			return d
+		}, "1 of 4 daemons may still run old pods: rook-ceph-mgr-a"},
+		// Old pods hold the old keys, whatever the versions.
+		"rotation only, old pods still serving": {Target{RotateDaemonKeys: true}, func() []snapshot.Daemon {
+			d := daemons("v1.20.10", "19.2.7-0")
+			d[1].OldPods = true
+			return d
+		}, "1 of 4 daemons may still run old pods: rook-ceph-mgr-a"},
+		"none found": {cephOnly, func() []snapshot.Daemon { return nil }, "no Ceph daemon Deployments found"},
+	}
+	for name, tc := range cases {
+		s := healthy(t)
+		s.Ceph = status(t, "muted.json") // HEALTH_OK, clean
+		s.Operator.Image = "docker.io/rook/ceph:v1.20.10"
+		s.Daemons = tc.daemons()
+		if got := strings.Join(Done(s, tc.target), "; "); got != tc.want {
+			t.Errorf("%s: pending %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestDone(t *testing.T) {
 	tg := Target{CephImage: "quay.io/ceph/ceph:v19.2.7", RookVersion: "v1.20.10", RotateDaemonKeys: true, KeyGeneration: 2}
 	s := healthy(t)
@@ -245,6 +303,7 @@ func TestDone(t *testing.T) {
 		"mgr": {KeyGeneration: 2, KeyType: "aes256k"}, "osd": {KeyGeneration: 2, KeyType: "aes256k"},
 	}
 	s.Children = []snapshot.Child{{Kind: "CephFilesystem", Name: "fs", Phase: "Ready", Daemon: snapshot.Cephx{KeyGeneration: 2}}}
+	s.Daemons = daemons("v1.20.10", "19.2.7-0")
 	if p := Done(s, tg); len(p) != 0 {
 		t.Fatalf("expected done, pending %v", p)
 	}
