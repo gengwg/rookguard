@@ -24,6 +24,8 @@ type fakeCluster struct {
 	patchErr error
 	waitErr  error
 	lockErr  error
+	// toolboxErr fails a change of the toolbox image.
+	toolboxErr error
 	// waitHook runs at the start of WaitOperator, e.g. to cancel the step's context.
 	waitHook func()
 }
@@ -53,6 +55,9 @@ func (f *fakeCluster) PatchCephCluster(_ context.Context, spec map[string]any) e
 }
 func (f *fakeCluster) SetToolboxImage(_ context.Context, image string) error {
 	f.calls = append(f.calls, "toolbox "+image)
+	if f.toolboxErr != nil {
+		return f.toolboxErr
+	}
 	f.s.ToolboxImage = image
 	return nil
 }
@@ -779,9 +784,6 @@ func TestResumeAfterTheClusterChangedNeverRollsBack(t *testing.T) {
 			if contains(h.calls, "rollback rook-ceph-cluster") || contains(c.calls, "patch") {
 				t.Fatalf("undid the change under a running operator: helm %v, kube %v", h.calls, c.calls)
 			}
-			if !contains(c.calls, "toolbox "+cephOnly.CephImage) {
-				t.Fatalf("the toolbox was left on the old Ceph: %v", c.calls)
-			}
 
 			step() // the watch: a requested pause holds the operator, lost time does not
 			want, replicas := "", int32(1)
@@ -791,7 +793,68 @@ func TestResumeAfterTheClusterChangedNeverRollsBack(t *testing.T) {
 			if st.PausedBy != want || c.s.Operator.Replicas != replicas {
 				t.Fatalf("watch: paused by %q, operator replicas %d: %s", st.PausedBy, c.s.Operator.Replicas, st.Message)
 			}
+			if moved := contains(c.calls, "toolbox "+cephOnly.CephImage); moved == tc.pause {
+				t.Fatalf("toolbox moved %v with pause %v: %v", moved, tc.pause, c.calls)
+			}
 		})
+	}
+}
+
+// A toolbox that cannot be changed must not keep a live upgrade unwatched.
+func TestToolboxFailureDoesNotKeepTheRunFromTheWatch(t *testing.T) {
+	e, c, _ := setup(t)
+	c.s.ToolboxImage = "quay.io/ceph/ceph:v19.2.3" // not part of the cluster chart
+	st := State{RunID: "run-1"}
+	step := func(ctl Control) {
+		t.Helper()
+		if err := e.Step(context.Background(), cephOnly, &st, ctl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step(Control{})
+	c.s.Cluster.Image = cephOnly.CephImage
+	c.toolboxErr = errors.New("deployments.apps is forbidden")
+	step(Control{})
+	step(Control{})
+	if st.Step != StepWatch || !strings.Contains(st.Message, "forbidden") {
+		t.Fatalf("%s %s: %s", st.Phase, st.Step, st.Message)
+	}
+	step(Control{Pause: true})
+	if st.PausedBy != "user" || c.s.Operator.Replicas != 0 {
+		t.Fatalf("a pause did not hold the operator: %q, %d replicas", st.PausedBy, c.s.Operator.Replicas)
+	}
+	step(Control{}) // resumed
+
+	c.toolboxErr = nil
+	step(Control{})
+	if c.s.ToolboxImage != cephOnly.CephImage || strings.Contains(st.Message, "forbidden") {
+		t.Fatalf("not retried: toolbox %s: %s", c.s.ToolboxImage, st.Message)
+	}
+	n := len(c.calls)
+	step(Control{})
+	if contains(c.calls[n:], "toolbox "+cephOnly.CephImage) {
+		t.Fatal("changed the toolbox again after it had moved")
+	}
+}
+
+// The run goes on after a failed chart upgrade, but must not hide it.
+func TestSuccessAfterAFailedApplySaysSo(t *testing.T) {
+	e, c, h := setup(t)
+	st := State{RunID: "run-1"}
+	step := func() { _ = e.Step(context.Background(), cephOnly, &st, Control{}) }
+	step()
+	h.upgradeErr["rook-ceph-cluster"], h.changesOnError = errors.New("CephObjectStore: field is immutable"), true
+	step()
+	ok, err := os.ReadFile("../ceph/testdata/muted.json") // HEALTH_OK, clean
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean, _ := ceph.Parse(ok)
+	c.s.Ceph, c.s.Cluster.RunningVersion, c.s.Daemons = &clean, "19.2.5-0", daemons("v1.20.0", "19.2.5-0")
+	step()
+	step()
+	if st.Phase != PhaseSucceeded || !strings.Contains(st.Message, "field is immutable") {
+		t.Fatalf("%s %s: %s", st.Phase, st.Step, st.Message)
 	}
 }
 
