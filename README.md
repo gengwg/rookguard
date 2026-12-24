@@ -88,7 +88,10 @@ check (read-only) → plan → [hold operator → apply cluster → start operat
    released the hold by hand), it holds for a person instead of acting. An operator found held
    with no record of why (a lost status write of a breaker trip) stays held the same way.
 6. **Verify.** No `HEALTH_ERR` (muted ones included), all OSDs up and PGs clean, CephCluster and
-   children `Ready`, Ceph and Rook versions reached, mon/mgr/osd/admin and every CephFilesystem,
+   children `Ready`, every daemon Deployment labelled with the target Ceph and Rook version and no
+   old pods left (Rook reports the new version before it restarts anything, and skips the OSDs of a
+   cordoned node; uncordon it, then restart the operator, which does not come back to them by
+   itself), mon/mgr/osd/admin and every CephFilesystem,
    CephObjectStore and CephNFS at the target key generation with osd and mgr on `aes256k`, mutes
    removed, then a smoke test: a new RBD and CephFS PVC bind, mount and take a write. The lock is
    released.

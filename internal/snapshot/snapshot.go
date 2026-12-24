@@ -81,6 +81,16 @@ type Node struct {
 	Unschedulable bool   `json:"unschedulable,omitempty"`
 }
 
+// Daemon is one Ceph daemon Deployment, with the versions Rook labelled it with
+// when it last updated it.
+type Daemon struct {
+	Name        string `json:"name"`
+	RookVersion string `json:"rookVersion,omitempty"`
+	CephVersion string `json:"cephVersion,omitempty"`
+	// OldPods is true while pods from before the last update may still run.
+	OldPods bool `json:"oldPods,omitempty"`
+}
+
 // CSI is what the CSI drivers of Rook 1.20 and later need from the cluster.
 // From 1.20 ceph-csi-operator runs the plugins under ServiceAccounts that
 // neither the operator nor the rook-ceph chart creates.
@@ -103,6 +113,7 @@ type Snapshot struct {
 	Cluster  Cluster      `json:"cluster"`
 	Children []Child      `json:"children,omitempty"`
 	Operator Operator     `json:"operator"`
+	Daemons  []Daemon     `json:"daemons,omitempty"`
 	// StorageNodes are the nodes running mon, mgr, OSD or MDS pods.
 	StorageNodes []Node `json:"storageNodes,omitempty"`
 	// DoNotReconcile lists daemons carrying ceph.rook.io/do-not-reconcile.
