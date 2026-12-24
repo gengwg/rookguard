@@ -53,7 +53,9 @@ check (read-only) → plan → [hold operator → apply cluster → start operat
    2. upgrade the cluster chart (or merge-patch the CephCluster and the toolbox Deployment when they are not Helm-managed): Ceph image, `security.cephx.daemon` with the next `keyGeneration`, the toolbox image. The Ceph and toolbox images are always pinned, so a newer chart's defaults never roll out a Ceph the plan did not name;
    3. upgrade the operator chart again without `scaleDownOperator`; the new operator upgrades and rotates in one pass.
 
-   Without a Rook change it is the single CephCluster change of Rook's CVE advisory.
+   Without a Rook change it is the single CephCluster change of Rook's CVE advisory. The operator
+   keeps running then and acts on the change at once, so from there the run only goes on to the
+   watch: a failure, a timeout or a resume after a crash never undoes it.
 4. **Rollback** happens only before the new operator runs, cluster first, then the operator (the other
    order lets the old operator rotate to the old key type). Any Helm revision made after the run
    started is rolled back, failed ones included. If the cluster change cannot be undone, the
@@ -121,8 +123,8 @@ applied stays applied, a held operator stays at 0 until `rookguard resume`, and 
 plans the next key generation, which is another restart pass.
 
 `check` exits 0 when every gate passes, 2 when one says wait, 3 when one rejects, so it fits a CI
-step or an Argo CD PreSync hook. `apply` keeps its progress in `--state-file`; stopped with Ctrl-C or
-SIGTERM, the same command resumes it; the file is written atomically after every step, and a failed
+step or an Argo CD PreSync hook. `apply` keeps its progress in `--state-file`; stopped with Ctrl-C,
+SIGTERM or a closed terminal, the same command resumes it; the file is written atomically after every step, and a failed
 write stops the run. Common flags: `--kubeconfig`, `--context`, `--namespace`
 (CephCluster, default `rook-ceph`), `--cluster`, `--operator-namespace`, `--json`.
 

@@ -248,6 +248,9 @@ func (e *Engine) Step(ctx context.Context, t gate.Target, st *State, c Control) 
 		st.Step, st.Message = StepWatch, "the new operator is already running on "+st.Plan.Target.RookVersion+"; watching, the breaker applies"
 		return nil
 	}
+	if underWay, err := e.underWay(ctx, st, s, nil); underWay || err != nil {
+		return err
+	}
 	if why := e.preconditionLost(st, s); why != "" {
 		return e.hold(ctx, st, "cannot continue "+st.Step+": "+why)
 	}
@@ -323,6 +326,28 @@ func (e *Engine) preconditionLost(st *State, s snapshot.Snapshot) string {
 		}
 	}
 	return ""
+}
+
+// underWay moves a run that keeps Rook's version on to the watch once the
+// CephCluster has changed, and reports whether it did. Such a run never holds
+// the operator, so Rook acts on the change at once, and undoing it would
+// downgrade Ceph in the middle of an upgrade. cause is the failure that led
+// here; without one, an earlier attempt was interrupted before it was recorded.
+func (e *Engine) underWay(ctx context.Context, st *State, s snapshot.Snapshot, cause error) (bool, error) {
+	p := st.Plan
+	if p.OperatorChange || (s.Cluster.Image == p.From["ceph"] && fmt.Sprint(s.Cluster.SpecKeyGeneration) == p.From["keyGeneration"]) {
+		return false, nil
+	}
+	if err := e.moveToolbox(ctx, p, s); err != nil {
+		return false, err
+	}
+	now := e.now()
+	st.Step, st.ClockFrom = StepWatch, &now // the time lost does not count toward MaxDuration
+	st.Message = "the CephCluster has changed and the running operator acts on it; watching (no rollback from here)"
+	if cause != nil {
+		st.Message += ": " + cause.Error()
+	}
+	return true, nil
 }
 
 func (e *Engine) timedOut(st *State) bool {
@@ -475,24 +500,11 @@ func (e *Engine) applyCluster(ctx context.Context, st *State, before snapshot.Sn
 		if _, err := e.H.Upgrade(ctx, *p.ClusterRelease, p.ClusterChartVersion, p.ClusterValues); err != nil {
 			return e.stepFailed(ctx, st, "ApplyFailed", err)
 		}
-		// A toolbox deployed outside the cluster chart (Rook's example
-		// manifest) is not moved by it.
-		if p.Target.CephImage != "" && before.ToolboxImage != "" && before.ToolboxOwner.Release != p.ClusterRelease.Name {
-			if err := e.K.SetToolboxImage(ctx, p.Target.CephImage); err != nil {
-				return e.stepFailed(ctx, st, "ApplyFailed", err)
-			}
-		}
-	} else {
-		if err := e.K.PatchCephCluster(ctx, p.ClusterSpec); err != nil {
-			return e.stepFailed(ctx, st, "ApplyFailed", err)
-		}
-		// Outside Helm nothing else moves the toolbox to the new Ceph, and an
-		// old client cannot authenticate once the admin key is AES256K.
-		if p.Target.CephImage != "" {
-			if err := e.K.SetToolboxImage(ctx, p.Target.CephImage); err != nil {
-				return e.stepFailed(ctx, st, "ApplyFailed", err)
-			}
-		}
+	} else if err := e.K.PatchCephCluster(ctx, p.ClusterSpec); err != nil {
+		return e.stepFailed(ctx, st, "ApplyFailed", err)
+	}
+	if err := e.moveToolbox(ctx, p, before); err != nil {
+		return e.stepFailed(ctx, st, "ApplyFailed", err)
 	}
 	s, err := e.K.Snapshot(ctx)
 	if err != nil {
@@ -510,6 +522,19 @@ func (e *Engine) applyCluster(ctx context.Context, st *State, before snapshot.Sn
 		st.Step, st.Message = StepWatch, "CephCluster updated; the operator is reconciling"
 	}
 	return nil
+}
+
+// moveToolbox puts the toolbox on the target Ceph when the cluster chart does
+// not: nothing else moves it, and an old client cannot authenticate once the
+// admin key is AES256K.
+func (e *Engine) moveToolbox(ctx context.Context, p *Plan, s snapshot.Snapshot) error {
+	if p.Target.CephImage == "" {
+		return nil
+	}
+	if p.ClusterMode == "helm" && (s.ToolboxImage == "" || s.ToolboxOwner.Release == p.ClusterRelease.Name) {
+		return nil
+	}
+	return e.K.SetToolboxImage(ctx, p.Target.CephImage)
 }
 
 // startOperator is the point of no return. Whatever happens once the new
@@ -547,10 +572,21 @@ func (e *Engine) startOperator(ctx context.Context, st *State) error {
 }
 
 // rollback undoes the cluster change and then the operator hold. It is only
-// called before the new operator runs. The old operator must not run unless
-// the cluster change is undone: it would rotate to the old key type. It runs
-// on its own context, so a cancelled caller does not leave it half done.
+// called before the new operator runs, and goes on to the watch instead when
+// the operator was never held and already has the change. The old operator
+// must not run unless the cluster change is undone: it would rotate to the old
+// key type. It runs on its own context, so a cancelled caller does not leave
+// it half done.
 func (e *Engine) rollback(ctx context.Context, st *State, reason string, cause error) error {
+	if !st.Plan.OperatorChange {
+		s, err := e.K.Snapshot(ctx)
+		if err != nil {
+			return err // retry: whether the operator has the change is unknown
+		}
+		if underWay, err := e.underWay(ctx, st, s, cause); underWay || err != nil {
+			return err
+		}
+	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Minute)
 	defer cancel()
 	p := st.Plan

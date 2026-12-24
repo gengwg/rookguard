@@ -123,7 +123,10 @@ type fakeCharts struct {
 	// startsOnError makes a failing operator upgrade still apply its
 	// Deployment, as a partly applied server-side apply does.
 	startsOnError bool
-	calls         []string
+	// changesOnError makes a failing cluster upgrade still change the
+	// CephCluster, as Helm does when a later object is the one that fails.
+	changesOnError bool
+	calls          []string
 }
 
 func (h *fakeCharts) Current(r helmx.Release) (helmx.Info, error) {
@@ -136,10 +139,11 @@ func (h *fakeCharts) Upgrade(_ context.Context, r helmx.Release, v string, set m
 	if r.Name == "rook-ceph" && !h.renderOld {
 		h.c.s.Operator.Image = "docker.io/rook/ceph:" + v
 	}
-	if err := h.upgradeErr[r.Name]; err != nil {
-		if r.Name == "rook-ceph" && h.startsOnError {
-			h.c.s.Operator.Replicas, h.c.s.Operator.ReadyReplicas = 1, 1
-		}
+	err := h.upgradeErr[r.Name]
+	if err != nil && r.Name == "rook-ceph" && h.startsOnError {
+		h.c.s.Operator.Replicas, h.c.s.Operator.ReadyReplicas = 1, 1
+	}
+	if err != nil && !h.changesOnError {
 		return 0, err
 	}
 	if r.Name == "rook-ceph-cluster" {
@@ -153,7 +157,7 @@ func (h *fakeCharts) Upgrade(_ context.Context, r helmx.Release, v string, set m
 			h.c.s.Cluster.SpecKeyGeneration = d["keyGeneration"].(int)
 		}
 	}
-	return h.revisions[r.Name], nil
+	return h.revisions[r.Name], err
 }
 
 // Rollback models Helm: restoring the baseline manifest also restores its
@@ -681,6 +685,86 @@ func TestInterruptedStartRollsForward(t *testing.T) {
 	_ = e.Step(context.Background(), fleetTarget, &st, Control{Pause: true})
 	if contains(h.calls, "rollback rook-ceph") || contains(h.calls, "rollback rook-ceph-cluster") || st.Terminal() {
 		t.Fatalf("rolled back after the new operator ran: %v, %s %s", h.calls, st.Phase, st.Reason)
+	}
+}
+
+// cephOnly leaves Rook's version alone, so the run never holds the operator
+// and Rook acts on the CephCluster as soon as it changes.
+var cephOnly = gate.Target{CephImage: "quay.io/ceph/ceph:v19.2.5"}
+
+// The process died after the CephCluster changed and before that was saved.
+// Undoing the change on resume would downgrade Ceph in the middle of an upgrade.
+func TestResumeAfterTheClusterChangedNeverRollsBack(t *testing.T) {
+	for name, tc := range map[string]struct {
+		owner snapshot.Owner
+		later time.Duration
+		pause bool
+	}{
+		"Helm release left pending": {owner: snapshot.Owner{Kind: "Helm", Release: "rook-ceph-cluster", Namespace: "rook-ceph"}},
+		"past maxDuration":          {owner: snapshot.Owner{Kind: "Helm", Release: "rook-ceph-cluster", Namespace: "rook-ceph"}, later: 13 * time.Hour},
+		"patched, past maxDuration": {later: 13 * time.Hour},
+		"pause requested":           {later: time.Minute, pause: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, c, h := setup(t)
+			now := time.Unix(50000, 0)
+			e.Now = func() time.Time { return now }
+			e.Cfg.MaxDuration, e.Cfg.MaxPause = 12*time.Hour, 2*time.Hour
+			c.s.Cluster.Owner = tc.owner
+			c.s.ToolboxImage = "quay.io/ceph/ceph:v19.2.3" // not part of the cluster chart
+			st := State{RunID: "run-1"}
+			step := func() {
+				t.Helper()
+				if err := e.Step(context.Background(), cephOnly, &st, Control{Pause: tc.pause && st.Step != ""}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			step() // start: now at ApplyCluster
+			c.s.Cluster.Image = cephOnly.CephImage
+			h.upgradeErr["rook-ceph-cluster"] = errors.New("another operation (install/upgrade/rollback) is in progress")
+			now = now.Add(tc.later)
+
+			step()
+			if st.Step != StepWatch || st.Terminal() {
+				t.Fatalf("resume: %s %s %s: %s", st.Phase, st.Step, st.Reason, st.Message)
+			}
+			if contains(h.calls, "rollback rook-ceph-cluster") || contains(c.calls, "patch") {
+				t.Fatalf("undid the change under a running operator: helm %v, kube %v", h.calls, c.calls)
+			}
+			if !contains(c.calls, "toolbox "+cephOnly.CephImage) {
+				t.Fatalf("the toolbox was left on the old Ceph: %v", c.calls)
+			}
+
+			step() // the watch: a requested pause holds the operator, lost time does not
+			want, replicas := "", int32(1)
+			if tc.pause {
+				want, replicas = "user", 0
+			}
+			if st.PausedBy != want || c.s.Operator.Replicas != replicas {
+				t.Fatalf("watch: paused by %q, operator replicas %d: %s", st.PausedBy, c.s.Operator.Replicas, st.Message)
+			}
+		})
+	}
+}
+
+func TestFailedApplyUnderARunningOperator(t *testing.T) {
+	for name, changed := range map[string]bool{"CephCluster changed": true, "CephCluster untouched": false} {
+		t.Run(name, func(t *testing.T) {
+			e, c, h := setup(t)
+			st := State{RunID: "run-1"}
+			_ = e.Step(context.Background(), cephOnly, &st, Control{})
+			h.upgradeErr["rook-ceph-cluster"], h.changesOnError = errors.New("CephObjectStore: field is immutable"), changed
+			if err := e.Step(context.Background(), cephOnly, &st, Control{}); err != nil {
+				t.Fatal(err)
+			}
+			rolledBack := contains(h.calls, "rollback rook-ceph-cluster")
+			if changed && (rolledBack || st.Step != StepWatch || !strings.Contains(st.Message, "field is immutable")) {
+				t.Fatalf("rolled back %v, %s %s: %s", rolledBack, st.Phase, st.Step, st.Message)
+			}
+			if !changed && (!rolledBack || st.Phase != PhaseFailed || st.Reason != "ApplyFailed" || c.s.Cluster.RunLock != "") {
+				t.Fatalf("rolled back %v, %s %s, lock %q: %s", rolledBack, st.Phase, st.Reason, c.s.Cluster.RunLock, st.Message)
+			}
+		})
 	}
 }
 
