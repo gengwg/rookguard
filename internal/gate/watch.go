@@ -190,7 +190,8 @@ func Done(s snapshot.Snapshot, t Target) []string {
 	return append(pending, daemonsPending(s.Daemons, t)...)
 }
 
-// daemonsPending names the daemons that are not on the target versions. The
+// daemonsPending names the daemons that are not on the target versions or may
+// still run pods from before the last update. The
 // CephCluster's own status cannot tell: Rook writes the new version there
 // before it restarts anything, and skips the OSDs of a cordoned node without
 // an error.
@@ -199,10 +200,10 @@ func daemonsPending(ds []snapshot.Daemon, t Target) []string {
 		return []string{"no Ceph daemon Deployments found"}
 	}
 	var pending []string
-	check := func(product string, want version.V, label func(snapshot.Daemon) string) {
+	check := func(what string, isBehind func(snapshot.Daemon) bool) {
 		var behind []string
 		for _, d := range ds {
-			if got, err := version.Parse(label(d)); err != nil || got != want || d.OldPods {
+			if isBehind(d) {
 				behind = append(behind, d.Name)
 			}
 		}
@@ -214,15 +215,20 @@ func daemonsPending(ds []snapshot.Daemon, t Target) []string {
 		if more := len(behind) - 3; more > 0 {
 			names += fmt.Sprintf(" and %d more", more)
 		}
-		pending = append(pending, fmt.Sprintf("%d of %d daemons not on %s %s: %s", len(behind), len(ds), product, want, names))
+		pending = append(pending, fmt.Sprintf("%d of %d daemons %s: %s", len(behind), len(ds), what, names))
+	}
+	isNot := func(label string, want version.V) bool {
+		got, err := version.Parse(label)
+		return err != nil || got != want
 	}
 	if t.CephImage != "" {
 		want, _ := version.FromImage(t.CephImage)
-		check("Ceph", want, func(d snapshot.Daemon) string { return d.CephVersion })
+		check("not on Ceph "+want.String(), func(d snapshot.Daemon) bool { return isNot(d.CephVersion, want) })
 	}
 	if t.RookVersion != "" {
 		want, _ := version.Parse(t.RookVersion)
-		check("Rook", want, func(d snapshot.Daemon) string { return d.RookVersion })
+		check("not on Rook "+want.String(), func(d snapshot.Daemon) bool { return isNot(d.RookVersion, want) })
 	}
+	check("may still run old pods", func(d snapshot.Daemon) bool { return d.OldPods })
 	return pending
 }

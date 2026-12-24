@@ -269,7 +269,13 @@ func TestDoneNeedsEveryDaemonOnTheTarget(t *testing.T) {
 			d := daemons("v1.20.0", "19.2.7-0")
 			d[1].OldPods = true
 			return d
-		}, "1 of 4 daemons not on Ceph 19.2.7: rook-ceph-mgr-a"},
+		}, "1 of 4 daemons may still run old pods: rook-ceph-mgr-a"},
+		// Old pods hold the old keys, whatever the versions.
+		"rotation only, old pods still serving": {Target{RotateDaemonKeys: true}, func() []snapshot.Daemon {
+			d := daemons("v1.20.10", "19.2.7-0")
+			d[1].OldPods = true
+			return d
+		}, "1 of 4 daemons may still run old pods: rook-ceph-mgr-a"},
 		"none found": {cephOnly, func() []snapshot.Daemon { return nil }, "no Ceph daemon Deployments found"},
 	}
 	for name, tc := range cases {
