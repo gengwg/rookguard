@@ -733,6 +733,11 @@ func (e *Engine) watch(ctx context.Context, st *State, c Control) error {
 		return nil
 	}
 	st.Phase = PhaseRunning
+	if pr == (gate.Progress{}) {
+		// Nothing left to count, or nothing readable: say what is missing.
+		st.Message = "waiting: " + strings.Join(st.Pending, "; ")
+		return nil
+	}
 	st.Message = fmt.Sprintf("in progress: %d service keys on the old type, %d OSDs down, %d PGs not clean", pr.ServiceKeysLeft, pr.OSDsDown, pr.PGsNotClean)
 	return nil
 }

@@ -187,5 +187,42 @@ func Done(s snapshot.Snapshot, t Target) []string {
 			pending = append(pending, fmt.Sprintf("%s %s phase %q", ch.Kind, ch.Name, ch.Phase))
 		}
 	}
+	return append(pending, daemonsPending(s.Daemons, t)...)
+}
+
+// daemonsPending names the daemons that are not on the target versions. The
+// CephCluster's own status cannot tell: Rook writes the new version there
+// before it restarts anything, and skips the OSDs of a cordoned node without
+// an error.
+func daemonsPending(ds []snapshot.Daemon, t Target) []string {
+	if len(ds) == 0 {
+		return []string{"no Ceph daemon Deployments found"}
+	}
+	var pending []string
+	check := func(product string, want version.V, label func(snapshot.Daemon) string) {
+		var behind []string
+		for _, d := range ds {
+			if got, err := version.Parse(label(d)); err != nil || got != want {
+				behind = append(behind, d.Name)
+			}
+		}
+		if len(behind) == 0 {
+			return
+		}
+		// The list ends up in the run's status, and a cluster can have thousands.
+		names := strings.Join(behind[:min(3, len(behind))], ", ")
+		if more := len(behind) - 3; more > 0 {
+			names += fmt.Sprintf(" and %d more", more)
+		}
+		pending = append(pending, fmt.Sprintf("%d of %d daemons not on %s %s: %s", len(behind), len(ds), product, want, names))
+	}
+	if t.CephImage != "" {
+		want, _ := version.FromImage(t.CephImage)
+		check("Ceph", want, func(d snapshot.Daemon) string { return d.CephVersion })
+	}
+	if t.RookVersion != "" {
+		want, _ := version.Parse(t.RookVersion)
+		check("Rook", want, func(d snapshot.Daemon) string { return d.RookVersion })
+	}
 	return pending
 }

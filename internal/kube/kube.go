@@ -199,6 +199,10 @@ func (c *Client) Snapshot(ctx context.Context) (snapshot.Snapshot, error) {
 		s.DoNotReconcile = append(s.DoNotReconcile, d.Name)
 	}
 
+	if s.Daemons, err = c.daemons(ctx); err != nil {
+		return s, err
+	}
+
 	if s.CSI, err = c.csi(ctx, s.Operator.Owner); err != nil {
 		return s, err
 	}
@@ -212,6 +216,23 @@ func (c *Client) Snapshot(ctx context.Context) (snapshot.Snapshot, error) {
 		s.Ceph = &st
 	}
 	return s, nil
+}
+
+// daemons reads the Ceph daemon Deployments and the versions on them, which is
+// how Rook's upgrade guide tells a finished upgrade. The crash collectors and
+// exporters are left out: they serve no data, so one that Rook cannot update
+// must not hold the run.
+func (c *Client) daemons(ctx context.Context) ([]snapshot.Daemon, error) {
+	deps, err := c.Kube.AppsV1().Deployments(c.T.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: "rook_cluster=" + c.T.Namespace + ",app notin (rook-ceph-crashcollector,rook-ceph-exporter)"})
+	if err != nil {
+		return nil, fmt.Errorf("list Ceph daemon Deployments: %w", err)
+	}
+	var out []snapshot.Daemon
+	for _, d := range deps.Items {
+		out = append(out, snapshot.Daemon{Name: d.Name, RookVersion: d.Labels["rook-version"], CephVersion: d.Labels["ceph-version"]})
+	}
+	return out, nil
 }
 
 // csi reads which CSI drivers of this operator are in use, the
