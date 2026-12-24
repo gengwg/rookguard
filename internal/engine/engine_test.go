@@ -26,11 +26,21 @@ type fakeCluster struct {
 	lockErr  error
 	// toolboxErr fails a change of the toolbox image.
 	toolboxErr error
+	// snapshotErrs fails that many reads after the first of a step.
+	snapshotErrs int
+	reads        int
 	// waitHook runs at the start of WaitOperator, e.g. to cancel the step's context.
 	waitHook func()
 }
 
-func (f *fakeCluster) Snapshot(context.Context) (snapshot.Snapshot, error) { return f.s, nil }
+func (f *fakeCluster) Snapshot(context.Context) (snapshot.Snapshot, error) {
+	f.reads++
+	if f.reads > 1 && f.snapshotErrs > 0 {
+		f.snapshotErrs--
+		return snapshot.Snapshot{}, errors.New("read failed")
+	}
+	return f.s, nil
+}
 func (f *fakeCluster) Pause(context.Context) error {
 	f.calls = append(f.calls, "pause")
 	if f.pauseErr != nil {
@@ -837,24 +847,62 @@ func TestToolboxFailureDoesNotKeepTheRunFromTheWatch(t *testing.T) {
 	}
 }
 
-// The run goes on after a failed chart upgrade, but must not hide it.
+// The run goes on after a failed chart upgrade, but must not hide it, not even
+// when the read that follows the failure fails too.
 func TestSuccessAfterAFailedApplySaysSo(t *testing.T) {
+	for name, readErrs := range map[string]int{"read works": 0, "read fails once": 1} {
+		t.Run(name, func(t *testing.T) {
+			e, c, h := setup(t)
+			st := State{RunID: "run-1"}
+			step := func() { _ = e.Step(context.Background(), cephOnly, &st, Control{}) }
+			step()
+			h.upgradeErr["rook-ceph-cluster"], h.changesOnError = errors.New("CephObjectStore: field is immutable"), true
+			c.reads, c.snapshotErrs = 0, readErrs
+			step()
+			ok, err := os.ReadFile("../ceph/testdata/muted.json") // HEALTH_OK, clean
+			if err != nil {
+				t.Fatal(err)
+			}
+			clean, _ := ceph.Parse(ok)
+			c.s.Ceph, c.s.Cluster.RunningVersion, c.s.Daemons = &clean, "19.2.5-0", daemons("v1.20.0", "19.2.5-0")
+			for i := 0; i < 4 && !st.Terminal(); i++ {
+				step()
+			}
+			if st.Phase != PhaseSucceeded || !strings.Contains(st.Message, "field is immutable") {
+				t.Fatalf("%s %s: %s", st.Phase, st.Step, st.Message)
+			}
+		})
+	}
+}
+
+// An error that a retry of the same apply got past is not worth a warning.
+func TestRetriedApplyDropsTheEarlierError(t *testing.T) {
 	e, c, h := setup(t)
+	st := State{RunID: "run-1"}
+	step := func() { _ = e.Step(context.Background(), cephOnly, &st, Control{}) }
+	step()
+	h.upgradeErr["rook-ceph-cluster"] = errors.New("connection refused")
+	c.reads, c.snapshotErrs = 0, 1
+	step() // the CephCluster is untouched, and the read before the rollback fails
+	h.upgradeErr["rook-ceph-cluster"] = nil
+	step()
+	if st.Step != StepWatch || st.ApplyError != "" {
+		t.Fatalf("%s, apply error %q", st.Step, st.ApplyError)
+	}
+}
+
+// A failed chart upgrade can leave the chart's own toolbox behind as well.
+func TestWatchMovesTheChartsToolboxAfterAFailedApply(t *testing.T) {
+	e, c, h := setup(t)
+	c.s.ToolboxImage, c.s.ToolboxOwner = "quay.io/ceph/ceph:v19.2.3", c.s.Cluster.Owner
 	st := State{RunID: "run-1"}
 	step := func() { _ = e.Step(context.Background(), cephOnly, &st, Control{}) }
 	step()
 	h.upgradeErr["rook-ceph-cluster"], h.changesOnError = errors.New("CephObjectStore: field is immutable"), true
 	step()
-	ok, err := os.ReadFile("../ceph/testdata/muted.json") // HEALTH_OK, clean
-	if err != nil {
-		t.Fatal(err)
-	}
-	clean, _ := ceph.Parse(ok)
-	c.s.Ceph, c.s.Cluster.RunningVersion, c.s.Daemons = &clean, "19.2.5-0", daemons("v1.20.0", "19.2.5-0")
 	step()
-	step()
-	if st.Phase != PhaseSucceeded || !strings.Contains(st.Message, "field is immutable") {
-		t.Fatalf("%s %s: %s", st.Phase, st.Step, st.Message)
+	if c.s.ToolboxImage != cephOnly.CephImage {
+		t.Fatalf("toolbox left on %s", c.s.ToolboxImage)
 	}
 }
 

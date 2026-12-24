@@ -348,8 +348,7 @@ func (e *Engine) underWay(st *State, s snapshot.Snapshot, cause error) bool {
 	st.ToolboxPending = true
 	st.Message = "the CephCluster has changed and the running operator acts on it; watching (no rollback from here)"
 	if cause != nil {
-		st.ApplyError = cause.Error()
-		st.Message += ": " + st.ApplyError
+		st.Message += ": " + cause.Error()
 		e.log().Warn("the cluster change failed, but the running operator already has it; watching", "run", st.RunID, "err", cause)
 	}
 	return true
@@ -457,6 +456,10 @@ func (e *Engine) stepFailed(ctx context.Context, st *State, reason string, err e
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if !st.Plan.OperatorChange {
+		// Kept now: the reads in rollback can fail, and the retry would not know.
+		st.ApplyError = err.Error()
+	}
 	return e.rollback(ctx, st, reason, err)
 }
 
@@ -524,7 +527,7 @@ func (e *Engine) applyCluster(ctx context.Context, st *State, before snapshot.Sn
 	if p.OperatorChange {
 		st.Step, st.Message = StepStartOperator, "CephCluster updated; operator still held"
 	} else {
-		st.Step, st.Message = StepWatch, "CephCluster updated; the operator is reconciling"
+		st.Step, st.Message, st.ApplyError = StepWatch, "CephCluster updated; the operator is reconciling", ""
 	}
 	return nil
 }
@@ -772,7 +775,13 @@ func (e *Engine) watch(ctx context.Context, st *State, c Control) error {
 	// changed never keeps the upgrade unwatched.
 	var toolbox string
 	if st.ToolboxPending {
-		if err := e.moveToolbox(ctx, st.Plan, s); err != nil {
+		// Whoever owns it: the chart upgrade that should have moved the chart's
+		// own toolbox may be the one that failed.
+		var err error
+		if image := st.Plan.Target.CephImage; image != "" {
+			err = e.K.SetToolboxImage(ctx, image)
+		}
+		if err != nil {
 			toolbox = "; cannot move the toolbox to the new Ceph, retrying: " + err.Error()
 		} else {
 			st.ToolboxPending = false
